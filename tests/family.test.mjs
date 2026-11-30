@@ -394,3 +394,39 @@ test('chapter calls honor managed writing limits and an explicit retry pays for 
   assert.equal(mock.mock.callCount(),3);
   assert.equal(db.prepare('SELECT sum(units) AS units FROM service_usage').get().units,3*job.input.length);
 });
+
+test('a stalled chapter becomes retryable on read and a late worker cannot finish its replacement',async t=>{
+  const {call,db,env,login}=setup(),{family}=(await login())[1];
+  const id='stalled-chapter-test',path='generation/'+id;
+  await call('credentials/openai','PUT',{key:'test-key'});
+  const chapters=[{title:'河畔',scene:'小河边'},{title:'归途',scene:'回家'}];
+  let finishOld,finishNew;
+  const oldRequest=Promise.withResolvers(),newRequest=Promise.withResolvers();
+  let requests=0;
+  t.mock.method(globalThis,'fetch',async()=>{
+    const request=++requests;
+    if(request===1)return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({title:'回家',chapters})}}]});
+    if(request===3)await new Promise(resolve=>{finishOld=resolve;oldRequest.resolve()});
+    if(request===4)await new Promise(resolve=>{finishNew=resolve;newRequest.resolve()});
+    return Response.json({choices:[{finish_reason:'stop',message:{content:'小兔慢慢走回家。'.repeat(130)}}]});
+  });
+  assert.equal((await call('generation','POST',{id,kind:'write',provider:'openai',model:'fixture',input:'故事时长10分钟'}))[0],202);
+  const step=()=>runJob(env,{family,id});
+  await step();await step();
+  const first=(await call(path))[1];assert.equal(first.completed,1,first.error);
+  const old=step();await Promise.race([old,oldRequest.promise]);
+  assert.equal((await call(path))[1].status,'running');
+  db.prepare("UPDATE generation SET touched=unixepoch()-301,writing_phase='revising',draft_text='小兔' WHERE id=?").run(id);
+  const failed=(await call(path))[1];
+  assert.equal(failed.status,'failed');assert.equal(failed.retryable,true);
+  assert.equal(failed.completed,1);assert.match(failed.savedText,/第1章 河畔/);assert.equal(failed.draft,'小兔');
+  assert.equal(db.prepare('SELECT reserved FROM families').get().reserved,0);
+  assert.equal(requests,3);
+  assert.equal((await call(path+'/retry','POST',{attempt:'retry-chapter-test'}))[0],200);
+  const replacement=step();await Promise.race([replacement,newRequest.promise]);
+  finishOld();await old;
+  assert.equal((await call(path))[1].status,'running');
+  finishNew();await replacement;
+  const done=(await call(path))[1];assert.equal(done.status,'done');
+  assert.ok(done.text.startsWith(failed.savedText+'\n\n第2章 归途'));assert.equal(requests,4);
+});

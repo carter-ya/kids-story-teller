@@ -51,15 +51,18 @@ async function flushCloud(){
     while(cloudDirty){
       cloudDirty=false;
       if(adult){await serializeShelfWrite(async()=>{const row=await api('library','PUT',{revision:cloudRevision,state});cloudRevision=row.revision;});}
-      else for(const [id,patch] of childChanges){
-        await api('library','PATCH',{id,...patch});if(childChanges.get(id)===patch)childChanges.delete(id);
+      else for(const [key,patch] of childChanges){
+        await api('library','PATCH',patch);if(childChanges.get(key)===patch)childChanges.delete(key);
       }
     }
   })();
   try{await cloudFlight;if($('#save-state'))$('#save-state').textContent='草稿已同步';}catch(e){cloudDirty=true;if(e.status===409&&adult)cloudConflict=true;throw e;}finally{cloudFlight=null;}
 }
 function listenerChange(id,patch){
-  if(cloud&&signedIn&&!adult){childChanges.set(id,{...childChanges.get(id),...patch});markCloud();}
+  if(cloud&&signedIn&&!adult){
+    const key=id+':'+(patch.recording||'');
+    childChanges.set(key,{...childChanges.get(key),id,...patch});markCloud();
+  }
 }
 window.addEventListener('beforeunload',event=>{if(cloud&&(cloudDirty||cloudFlight)){event.preventDefault();event.returnValue='';}});
 function cloudLogin(after,unlock=false,invitation=''){
@@ -218,12 +221,12 @@ on('service-default',async id=>{const c=cloudServices.find(c=>c.id===id);(state.
 on('service-edit',id=>{const c=cloudServices.find(c=>c.id===id);cloudConfig(c.type,c);});
 on('service-delete',id=>confirmAction('删除个人配置？','此配置的密钥和家庭授权将被移除。','删除',async()=>{await api('configs/'+id,'DELETE');await refreshServices();render();}));
 on('forget-key',p=>confirmAction('移除服务商密钥？','家庭成员需要重新连接才能用这项服务生成内容。','移除密钥',async()=>{await api('credentials/'+p,'DELETE');notify('密钥已移除。');}));
-function cloudBegin(s,type,style){
+function cloudBegin(s,type,style,take){
   const c=configsFor(type).find(c=>c.preferred)||configsFor(type)[0];
-  const input=(type==='write'?s.idea:s.text).trim();
+  const input=(type==='write'?s.idea:take.input).trim();
   if(input.length>(type==='voice'?4000:2000)){notify(type==='voice'?'请将本篇拆成 4000 字以内的章节。':'请将故事想法缩短至 2000 字以内。');return;}
   const request=uid()+uid();
-  state.jobs[s.id]={request,actor:cloudAdult,type,voice:style||'',input,title:s.title,provider:c.provider,model:c.model,config:c.id,managed:c.managed||false,listener:state.kid};
+  state.jobs[s.id]={request,actor:cloudAdult,type,voice:style||'',input,chapter:take?.chapter,title:take?.title??s.title,provider:c.provider,model:c.model,config:c.id,managed:c.managed||false,listener:state.kid};
   markCloud();go('edit',s.id);cloudPoll(s.id);
 }
 // Return the terminal snapshot, or fall back to an authenticated status read
@@ -277,29 +280,39 @@ function cloudPoll(id){
       const s=story(id);
       cloudMedia=result.mediaBytes;
       if(result.status==='done'){
-        if(job.type==='voice')delete s.failedVoice;
+        if(job.type==='voice'){
+          if(job.chapter===undefined)delete s.failedVoice;
+          else if(s.failedChapters)delete s.failedChapters[job.chapter];
+        }
         if(job.type==='write'){
           s.text=result.text;
           if(result.title)s.title=result.title;
           delete s.failedWrite;delete s.writeError;
         }
-        else{s.recordings.unshift({id:result.id,cloud:true,title:job.title,text:job.input,voice:job.voice,provider:job.provider,bytes:result.bytes,duration:result.duration});advanceTour(3,4,id);}
+        else{s.recordings.unshift({id:result.id,cloud:true,chapter:job.chapter,title:job.title,text:job.input,voice:job.voice,provider:job.provider,bytes:result.bytes,duration:result.duration});advanceTour(3,4,id);}
         state.usage.push({at:Date.now(),type:job.type,config:job.config,chars:job.input.length});
       }else{
         if(job.type==='write'){
           s.writeError=result.error||'写作中断，可重新生成。';
           if(result.savedText){s.text=result.savedText;s.title=result.title||s.title;}
         }
-        if(result.retryable)s[job.type==='voice'?'failedVoice':'failedWrite']={...job,completed:result.completed};
+        if(result.retryable){
+          const failed={...job,completed:result.completed};
+          if(job.type==='voice' && job.chapter!==undefined)(s.failedChapters??={})[job.chapter]=failed;
+          else s[job.type==='voice'?'failedVoice':'failedWrite']=failed;
+        }
         notify(result.error||'任务未完成，稿件已保留。');
       }
-      const keepReading=result.status==='done' && job.type==='write' && page==='edit' && routeId===id && $('#job-reader') && window.scrollY>100;
+      const keepReading=result.status==='done' && job.type==='write' && page==='edit' && routeId===id && $('#job-reader')?.dataset.follow==='false';
       delete state.jobs[id];s.updated=Date.now();save();
       if(keepReading){
         showJobProgress(id,job,{...result,savedText:result.text,draft:'',currentChapter:''});
+        $('[data-act=jump-draft]').hidden=true;
         $('[data-reader-leave]').hidden=true;
         $('[data-act=finish-reading]').hidden=false;
-      }else if(page==='create'||(page==='edit'&&routeId===id))render();
+      }else if(page==='create'||(page==='edit'&&routeId===id)){
+        render();if(page==='edit')scrollTo(0,0);
+      }
     }catch(e){
       if(epoch!==cloudEpoch||state.jobs[id]!==job)return;
       const missingRemote=e.status===404&&job.actor&&job.actor!==cloudAdult;
@@ -352,7 +365,7 @@ function retryDraft(failed){
     state.jobs[s.id]={...failed,attempt:uid()+uid()};save();render();cloudPoll(s.id);
   });
 }
-on('retry-voice',()=>retryDraft(story(routeId)?.failedVoice));
+on('retry-voice',()=>retryDraft(failedVoiceFor(story(routeId),editingChapter?.index)));
 on('retry-write',()=>retryDraft(story(routeId)?.failedWrite));
 on('archive-family',async()=>{
   await flushCloud();

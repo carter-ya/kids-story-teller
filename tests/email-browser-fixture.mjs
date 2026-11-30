@@ -2,13 +2,15 @@
 import {randomBytes} from 'node:crypto';
 import {readFileSync,readdirSync} from 'node:fs';
 import {resolve,extname,sep} from 'node:path';
-import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {Miniflare,Response as FixtureResponse,WebSocketPair,convertV4MiniflareOptions} from 'miniflare';
 
 export async function emailBrowserFixture(){
-  const inbox=new Map();
-  let advanceDraft,finishDraft;
+  const inbox=new Map(),narrated=[];
+  let growDraft,advanceDraft,finishDraft,finishRevision;
+  const moreLines=new Promise(resolve=>{growDraft=resolve;});
   const nextParagraph=new Promise(resolve=>{advanceDraft=resolve;});
   const chapterEnd=new Promise(resolve=>{finishDraft=resolve;});
+  const revisedChapter=new Promise(resolve=>{finishRevision=resolve;});
   const app={
     name:'app',modules:readdirSync('server').filter(f=>f.endsWith('.mjs')).sort((a,b)=>Number(b==='worker.mjs')-Number(a==='worker.mjs'))
       .map(f=>({type:'ESModule',path:'server/'+f})),compatibilityDate:'2026-08-01',
@@ -28,17 +30,37 @@ export async function emailBrowserFixture(){
         return Response.json({success:secret==='fixture-private' && response.startsWith('fixture-'),action:'email_send',hostname:'127.0.0.1'});
       }
       if(request.url==='https://api.openai.com/v1/models')return Response.json({error:{code:'insufficient_permissions'}},{status:403});
+      if(request.url.startsWith('https://api.openai.com/v1/realtime?')){
+        const [client,server]=Object.values(new WebSocketPair());
+        server.accept();
+        server.addEventListener('message',({data})=>{
+          const event=JSON.parse(data);
+          if(event.type==='session.update')server.send(JSON.stringify({type:'session.updated'}));
+          if(event.type==='response.create'){
+            narrated.push(event.response.input[0].content[0].text);
+            server.send(JSON.stringify({type:'response.output_audio.delta',delta:Buffer.alloc(48000).toString('base64')}));
+            server.send(JSON.stringify({type:'response.done',response:{status:'completed'}}));
+          }
+        });
+        return new FixtureResponse(null,{status:101,webSocket:client});
+      }
       if(request.url==='https://api.openai.com/v1/chat/completions'){
         const {messages,stream}=await request.json();
         if(stream && messages.at(-1).content.includes('现在写第 3 章')){
+          if(messages.at(-1).content.includes('上一稿实际为')){
+            await revisedChapter;
+            return Response.json({choices:[{finish_reason:'stop',message:{content:'修改后，嘟嘟继续巡游。'+'街旁的灯亮了。'.repeat(145)}}]});
+          }
           const encoder=new TextEncoder();
           const body=new ReadableStream({async start(controller){
             const send=(text,finish=null)=>controller.enqueue(encoder.encode('data: '+JSON.stringify({choices:[{delta:{content:text},finish_reason:finish}]})+'\n\n'));
             send('嘟嘟打开车灯。');
+            await moreLines;
+            send('街灯亮起来了。\n'.repeat(18));
             await nextParagraph;
             send('小兔跳上车。');
             await chapterEnd;
-            send('嘟嘟轻轻转动车轮。'.repeat(125),'stop');
+            send('它看见了星星。','stop');
             controller.enqueue(encoder.encode('data: [DONE]\n\n'));controller.close();
           }});
           return new Response(body,{headers:{'Content-Type':'text/event-stream'}});
@@ -64,8 +86,8 @@ export async function emailBrowserFixture(){
         }
       }
     }
-    return {url:(await mf.ready).href,advanceDraft,finishDraft,code:email=>inbox.get(email),
+    return {url:(await mf.ready).href,narrated,growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
       advanceCooldown:()=>db.prepare("UPDATE email_send_limits SET expires=0 WHERE bucket LIKE 'cooldown:%'").run(),
-      close:()=>{advanceDraft();finishDraft();return mf.dispose();}};
+      close:()=>{growDraft();advanceDraft();finishDraft();finishRevision();return mf.dispose();}};
   }catch(error){await mf.dispose();throw error;}
 }

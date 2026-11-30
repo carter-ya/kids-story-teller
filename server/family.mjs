@@ -47,14 +47,17 @@ export async function shelf(env,family){
   requireValue(!row.shelf_key||object,503,'暂时无法读取书架。');
   return {...row,state:object?await object.json():null};
 }
+export function publishedIds(story){
+  return story.published?.tracks??(story.published?[story.published.rid]:[]);
+}
 function childView(s,kid){
   if(!s)return null;
   requireValue(s.people.some(p=>p.id===kid&&p.kind==='孩子'),403,'听众已移除。');
   const records=s.stories.filter(x=>!x.archived&&x.published?.kids.includes(kid)).map(x=>{
-    const r=x.recordings.find(r=>r.id===x.published.rid);
-    if(!r)return null;
-    return {id:x.id,title:x.published.title||r.title,series:x.series,archived:false,
-      published:{...x.published,kids:[kid]},recordings:[r]};
+    const recordings=x.recordings.filter(r=>publishedIds(x).includes(r.id));
+    if(!recordings.length)return null;
+    return {id:x.id,title:x.published.title||recordings[0].title,series:x.series,archived:false,
+      published:{...x.published,kids:[kid]},recordings};
   }).filter(Boolean);
   return {version:1,kid,people:s.people.filter(p=>p.id===kid),stories:records,configs:[],jobs:{},usage:[],
     prefs:{[kid]:s.prefs?.[kid]||{}},favorites:{[kid]:s.favorites?.[kid]||[]},progress:Object.fromEntries(Object.entries(s.progress||{}).filter(([key])=>key.startsWith(kid+':')))};
@@ -65,7 +68,14 @@ function validateShelf(s){
   const ids=values=>values.every(x=>typeof x?.id==='string' && /^[\w-]{1,96}$/.test(x.id))&&new Set(values.map(x=>x.id)).size===values.length;
   requireValue(ids(s.people)&&ids(s.stories)&&s.people.every(p=>['成人','孩子'].includes(p.kind)&&typeof p.name==='string'),400,'无效的成员或故事。');
   requireValue(Array.isArray(s.configs)&&s.configs.every(c=>c && !['key','apiKey','secret','pass'].some(k=>k in c)),400,'凭据必须使用密钥接口。');
-  for(const s1 of s.stories)requireValue(Array.isArray(s1.recordings)&&ids(s1.recordings)&&Array.isArray(s1.versions)&&typeof s1.text==='string'&&typeof s1.title==='string',400,'无效的故事版本。');
+  for(const s1 of s.stories){
+    requireValue(Array.isArray(s1.recordings)&&ids(s1.recordings)&&Array.isArray(s1.versions)&&typeof s1.text==='string'&&typeof s1.title==='string',400,'无效的故事版本。');
+    if(s1.published?.tracks!==undefined){
+      const tracks=s1.published.tracks;
+      requireValue(Array.isArray(tracks)&&tracks.length>0&&tracks[0]===s1.published.rid&&
+        tracks.every(id=>s1.recordings.some(r=>r.id===id))&&new Set(tracks).size===tracks.length,400,'无效的发布章节。');
+    }
+  }
 }
 export async function saveShelf(env,family,revision,state){
   validateShelf(state);
@@ -99,7 +109,7 @@ export async function apiShelf(req,env,session){
     return json({revision:await saveShelf(env,session.family,revision,state)});
   }
   if(req.method==='PATCH'){
-    const {id,favorite,progress}=await readJson(req);const kid=session.kid;
+    const {id,favorite,progress,recording}=await readJson(req);const kid=session.kid;
     requireValue(kid&&typeof id==='string'&&id.length<=96,400,'无效的听众操作。');
     const {revision,state}=await shelf(env,session.family);
     requireValue(state?.people.some(p=>p.id===kid&&p.kind==='孩子'),403,'听众已移除。');
@@ -109,7 +119,11 @@ export async function apiShelf(req,env,session){
     if(typeof favorite==='boolean'){
       const set=new Set(state.favorites[kid]||[]);if(favorite)set.add(id);else set.delete(id);state.favorites[kid]=[...set];
     }
-    if(Number.isFinite(progress)&&progress>=0)state.progress[[kid,id,item?.published.rid||'sample'].join(':')]={pos:progress,at:Date.now()};
+    if(Number.isFinite(progress)&&progress>=0){
+      const rid=recording??item?.published.rid??'sample';
+      requireValue(item?publishedIds(item).includes(rid):rid==='sample',404,'找不到这段朗读。');
+      state.progress[[kid,id,rid].join(':')]={pos:progress,at:Date.now()};
+    }
     return json({revision:await saveShelf(env,session.family,revision,state)});
   }
   throw new ApiError(405,'不支持此方法。');
