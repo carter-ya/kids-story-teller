@@ -113,7 +113,7 @@ try {
     await click('[data-act=mode]');await fill('[name=title]','云端故事');await fill('[name=body]','小兔轻声说晚安。');
     await click('#new-story [type=submit]');await exists('#edit-form');await js('flushCloud()');
     await reload();await exists('#edit-form');
-    assert.equal(await js("document.querySelector('[name=title]').value"),'云端故事');
+    assert.equal(await js("document.querySelector('[data-book-title]').textContent"),'云端故事');
     await click('[data-nav=create]');await fill('[name=idea]','消防车嘟嘟，播放时长2小时左右的故事，给3岁孩子讲不同的场景和英文单词。');
     await click('#new-story [type=submit]');await fill('[name=key]','browser-fixture-only');await click('#dialog-actions [type=submit]');
     const seesDraft=()=>js("document.querySelector('[data-reader-draft]')?.textContent.includes('嘟嘟打开车灯')");
@@ -143,7 +143,7 @@ try {
     assert.equal(await js("document.querySelectorAll('[data-reader-pages]>section').length"),24);
     assert.equal(await js("liveChapter===document.querySelector('[data-reader-pages]').children[2] && liveChapter.querySelector('[data-reader-saved]').textContent.startsWith('修改后，嘟嘟继续巡游。')"),true);
     await click('[data-act=finish-reading]');await exists('.chapter-list');
-    assert.equal(await js("document.querySelector('[name=title]').value"),'嘟嘟的小城巡游');
+    assert.equal(await js("document.querySelector('[data-book-title]').textContent"),'嘟嘟的小城巡游');
     assert.equal(await js("document.querySelectorAll('.chapter-list button').length"),24);
     await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     assert.ok(await js(`(()=>{
@@ -166,6 +166,11 @@ try {
     assert.equal(await js("story(routeId).text"),original.replace('第2章 第2站\n\n'+second,'第2章 第2站\n\n小兔在第二站下车。'));
     await js('flushCloud()');await reload();await exists('.chapter-list');
     assert.equal(await js("document.querySelector('[name=text]').value"),'小兔在第二站下车。');
+    assert.equal(await js("document.querySelector('[data-word-count]').textContent"),'8 字');
+    await click('[data-act=rename-book]');await fill('#dialog [name=name]','星'.repeat(49));
+    await click('#dialog-actions [type=submit]');assert.match(await js("document.querySelector('#dialog-error').textContent"),/48/);
+    await fill('#dialog [name=name]','星光巡游');await click('#dialog-actions [type=submit]');
+    assert.equal(await js("document.querySelector('[data-book-title]').textContent"),'星光巡游');
     await captureDesign('chapter-recording');
     await click('[data-nav=family]');await click('[data-act=family-tab][data-id=services]');
     await click('[data-act=add-config][data-id=voice]');
@@ -213,12 +218,30 @@ try {
       await captureDesign('connection-check');
     }
     await click('[data-nav=create]');await click('[data-act=edit][data-id="'+bookId+'"]');
+    assert.equal(await js("document.querySelectorAll('#pick-voice-options [role=option]').length"),10);
+    await click('[aria-controls=pick-voice-options]');await click('#pick-voice-options [data-value=coral]');
     await click('[data-act=record]');await click('#dialog-actions [type=submit]');
     await exists('[data-act=audition]');assert.deepEqual(fixture.narrated,['小兔在第二站下车。']);
+    assert.deepEqual(fixture.voices,['coral']);
+    await click('[data-act=rename-chapter]');await fill('#dialog [name=name]','星'.repeat(25));
+    await click('#dialog-actions [type=submit]');assert.match(await js("document.querySelector('#dialog-error').textContent"),/24/);
+    await fill('#dialog [name=name]','星光车站');await click('#dialog-actions [type=submit]');
+    assert.equal(await js("document.querySelector('.chapter-list [aria-current]').textContent"),'第2章 星光车站');
+    await click('[data-act=generate-cover]');await exists('#dialog [name=model]');
+    assert.equal(await js("document.querySelector('#dialog [name=model]').value"),'gpt-image-2');
+    await click('#dialog-actions [type=submit]');await fill('[name=description]','嘟嘟在星光车站等小兔');
+    await click('#dialog-actions [type=submit]');await exists('.book-heading img[src^="/api/covers/"]');
+    assert.equal(fixture.images.length,1);assert.match(fixture.images[0].prompt,/嘟嘟在星光车站等小兔/);
+    assert.equal(fixture.images[0].output_format,'webp');assert.equal(fixture.images[0].model,'gpt-image-2');
+    const coverPath=await js("document.querySelector('.book-heading img').getAttribute('src')");
+    assert.equal(await js("fetch("+JSON.stringify(coverPath)+").then(r=>r.headers.get('content-type'))"),'image/webp');
     await click('[data-act=publish]');await click('#dialog-actions [type=submit]');await js('flushCloud()');
     await click('[data-nav=family]');await click('[data-act=family-tab][data-id=members]');await click('[data-act=lock]');await exists('.hero-art');
     assert.equal(await js("adult"),false);
     assert.equal(await js("state.stories.length"),1);
+    assert.equal(await js("fetch("+JSON.stringify(coverPath)+").then(r=>r.status)"),200);
+    assert.equal(await js("document.querySelector('.cover[data-id='+CSS.escape(state.stories[0].id)+'] img').getAttribute('src')"),coverPath);
+    assert.equal(await js("state.stories[0].recordings[0].title"),'第2章 星光车站');
     await click('.cover[data-id="'+bookId+'"]');await exists('[name=play-chapter]');
     await until(()=>js("audio.currentTime>0"),'published chapter audio');
     assert.equal(await js("document.querySelector('.letter-text').textContent"),'小兔在第二站下车。');
@@ -235,7 +258,7 @@ try {
     await until(()=>js("document.querySelector('[data-act=revoke-adult]')===null"),'adult removed');
     await click('[data-act=erase-family]');await fill('[name=confirm]','删除整个家庭');await click('#dialog-actions [type=submit]');await exists('.welcome');
     assert.equal(await js('signedIn'),false);assert.deepEqual(errors,[]);
-    console.log('PASS · cloud household creation, onboarding, 24-chapter writing, model title after reload, chapter editing and persistence, child isolation, adult login, one-time invitation, removal, archive permissions and confirmed erasure');
+    console.log('PASS · cloud household creation, onboarding, 24-chapter writing, book and chapter renaming, word counts, provider voice selection, generated covers on the child shelf, chapter editing and persistence, child isolation, adult login, one-time invitation, removal, archive permissions and confirmed erasure');
   }else{
   await click('#sign-in');
   await click('#dialog-actions [type=submit]');await exists('#guide-family');
@@ -247,7 +270,7 @@ try {
   await fill('[name=endpoint]','https://example.org/v1');await fill('[name=key]','test-placeholder');
   await click('#dialog-actions [type=submit]');await exists('#edit-form');
   assert.match(await js("document.querySelector('.coach').textContent"),/3 \/ 5/);
-  assert.equal(await js("document.querySelector('[name=title]').value"),'小狐狸的羽毛来信');
+  assert.equal(await js("document.querySelector('[data-book-title]').textContent"),'小狐狸的羽毛来信');
   await fill('[name=text]','小狐狸在云朵上吃晚餐。晚安。');await click('#edit-form [type=submit]');
   await click('[data-act=record]');await click('#dialog-actions [type=submit]');await click('#dialog-actions [type=submit]');
   await exists('[data-reader-saved]');assert.equal(await js("document.querySelector('[data-reader-saved]').textContent"),'小狐狸在云朵上吃晚餐。晚安。');

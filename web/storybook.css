@@ -236,3 +236,7 @@ body:has(#mini:not([hidden])) [data-reader-end]{scroll-margin-bottom:7rem}
   .chapter-list button{font-size:.9rem;padding:8px 4px}
   .editor-manuscript [name=text]{min-height:55vh;padding:8px}
 }
+.book-heading{min-width:0;max-width:100%;gap:12px}
+.book-heading img{width:64px;height:76px;object-fit:cover;border-radius:3px}
+.book-heading h1{font-size:clamp(1.4rem,3vw,2.2rem);overflow-wrap:anywhere}
+.word-count{display:block;text-align:right;color:var(--muted);margin-top:-12px}

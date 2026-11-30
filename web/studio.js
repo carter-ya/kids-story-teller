@@ -1,4 +1,23 @@
-const voices=[['温柔晚安','温柔晚安','moon'],['轻快晨读','轻快晨读','sun']];
+function voiceChoices(){
+  const presets=[['温柔晚安','温柔晚安','moon'],['轻快晨读','轻快晨读','sun']];
+  if(!cloud)return presets;
+  const configs=configsFor('voice');
+  const provider=(configs.find(c=>c.preferred)||configs[0])?.provider||'openai';
+  const names=provider==='openai'?['Marin','Cedar']:['Stella','Tide'];
+  const choices=presets.map(([id,label,icon],i)=>[id,names[i]+' · '+label,icon]);
+  if(provider==='openai'){
+    for(const name of ['Alloy','Ash','Ballad','Coral','Echo','Sage','Shimmer','Verse'])choices.push([name.toLowerCase(),name,'music']);
+  }
+  return choices;
+}
+const bookTitleLimit=48,chapterTitleLimit=24;
+function checkTitle(value,limit){
+  const name=value.trim();
+  if(!name||/[\r\n]/.test(name)||[...name].length>limit)throw Error('标题须为 1 到 '+limit+' 个字符。');
+  return name;
+}
+function manuscriptWords(text){return (text.match(/[\p{Script=Latin}\p{N}]+|\p{L}/gu)||[]).length}
+
 const covers=SAMPLES.map(s=>[s.id,s.theme,'flower']);
 let importMode=false,libraryQuery='',libraryChild='all';
 const jobTimers=new Map();
@@ -9,13 +28,14 @@ function buildText(s){
   const who=child()?.name||'小朋友';
   return `“${s.idea}。”${who}把这个念头写进信封，放在窗台上。\n\n天刚擦黑，小狐狸邮差就来了。它举起小灯，沿着蒲公英小路走，一步，两步。风吹响树叶，小狐狸停下脚步，听见一只迷路的小鸟在轻轻哼歌。\n\n“我们一起走吧。”它把灯提得高了一点。月光下，小鸟看见熟悉的屋顶，扇扇翅膀飞回了家。\n\n等小狐狸回到窗前，信封里多了一根小羽毛。它轻轻说：“晚安。明天，这里还有新的故事。”`;
 }
-function jobLabel(j){return j.type==='write'?'小狐狸正在写故事':'小狐狸正在准备朗读'}
+function jobLabel(j){if(j.type==='cover')return '正在绘制故事封面';return j.type==='write'?'小狐狸正在写故事':'小狐狸正在准备朗读'}
 // Keep transient previews out of the synced family shelf.
 const readingProgress=new WeakMap();
 function progressLabel(job,view){
   if(!cloud)return jobLabel(job);
   if(view?.reconnecting)return '正在重新连接，稍后更新进度';
   if(!view)return '正在同步稿件和任务状态…';
+  if(job.type==='cover')return view.status==='queued'?'封面正在排队':'正在绘制故事封面';
   if(view.status==='done')return '全文已保存';
   const count=view.chapters?'已保存 '+view.completed+' / '+view.chapters+' 章 · ':'';
   if(view.status==='queued')return count+(view.chapters?'下一章正在排队':'稿件已保存，正在排队');
@@ -148,7 +168,7 @@ function library(){
 }
 function studio(){
   return `<div class="wrap section-page writing-desk">${coach(2)}${title('写故事','记下一个点子，或把写好的稿子带来。')}<div class="desk-spread"><section class="card manuscript"><div class="row between"><h2>${importMode?'导入故事':'今晚想讲什么？'}</h2>${act('mode',importMode?'从一个想法开始':'导入已有故事','light')}</div>
-  <form id="new-story">${importMode?input('title','故事标题',!cloud&&sessionStorage.getItem('import-title')||'')+area('body','粘贴正文',!cloud&&sessionStorage.getItem('import-body')||''):area('idea','故事想法',!cloud&&sessionStorage.getItem('story-idea')||'',3)}
+  <form id="new-story">${importMode?input('title','故事标题（最多 '+bookTitleLimit+' 字）',!cloud&&sessionStorage.getItem('import-title')||'',bookTitleLimit*2)+area('body','粘贴正文',!cloud&&sessionStorage.getItem('import-body')||''):area('idea','故事想法',!cloud&&sessionStorage.getItem('story-idea')||'',3)}
   ${!importMode?'<div class="row">'+['小狐狸第一次露营','一只在雨天送信的蜗牛'].map(t=>act('prompt',t,'light',t)).join('')+'</div>':''}
   ${importMode?'':'<p class="hint">'+(cloud?'可写明目标朗读时长。长故事会分章调用写作模型，按服务商用量计费。':'本地预览使用固定示例。按想法拟书名、写长篇需要云端写作服务。')+'</p>'}
   <div class="actions">${submitBtn(importMode?'保存并审稿':cloud?'写故事':'生成示例稿')}</div></form></section>
@@ -160,6 +180,10 @@ forms.set('library-search',d=>{libraryQuery=d.get('query').trim();libraryChild=d
 forms.set('new-story',data=>{
   const idea=(data.get(importMode?'title':'idea')||'').trim(),text=(data.get('body')||'').trim();
   if(!idea||(importMode&&!text))throw Error('请先填写'+(importMode?'标题和正文。':'故事想法。'));
+  if(importMode){
+    checkTitle(idea,bookTitleLimit);
+    for(const ch of manuscriptChapters(text))if(ch.name)checkTitle(ch.name,chapterTitleLimit);
+  }
   if(state.stories.length>=100){quotaMessage('书架已放满 100 个故事。');return;}
   if(used()+bytes(idea)+bytes(text)+1024>limitBytes){quotaMessage('家庭内容已达到 100 MB。');return;}
   const create=()=>{
@@ -170,11 +194,11 @@ forms.set('new-story',data=>{
   if(importMode)create();else withService('write',create);
 });
 function manuscriptChapters(text){
-  const headings=[...text.matchAll(/^第[ \t]*[0-9零〇一二两三四五六七八九十百千]+[ \t]*章(?:[ \t　：:、·—-][^\n]*)?\r?$/gm)];
+  const headings=[...text.matchAll(/^(第[ \t]*[0-9零〇一二两三四五六七八九十百千]+[ \t]*章)(?:[ \t　：:、·—-]([^\n]*))?\r?$/gm)];
   if(!headings.length)return [];
   const chapters=headings.map((heading,i)=>{
     const start=heading.index+heading[0].length,end=headings[i+1]?.index??text.length;
-    return {title:heading[0].trim(),text:text.slice(start,end).trim(),start,end};
+    return {title:heading[0].trim(),number:heading[1],name:(heading[2]||'').trim(),headingStart:heading.index,text:text.slice(start,end).trim(),start,end};
   });
   if(text.slice(0,headings[0].index).trim())chapters.unshift({title:'序言',text:text.slice(0,headings[0].index).trim(),start:0,end:headings[0].index});
   return chapters;
@@ -200,13 +224,14 @@ function editor(){
     <div class="chapter-list">${chapters.map((ch,i)=>`<button type="button" data-act="select-chapter" data-id="${i}" ${i===index?'aria-current="true"':''}>${html(ch.title)}</button>`).join('')}</div></nav>`:'';
   const recordings=s.recordings.filter(r=>r.chapter===editingChapter?.index);
   const earlier=s.recordings.filter(r=>r.chapter!==editingChapter?.index && !chapters[r.chapter]);
-  return `<div class="wrap section-page editing-desk">${state.tourV2?.story===s.id?coach(3)+coach(4):''}${act('create','我的稿架','light')}<div class="head"><h1 style="font-size:2.2rem">改稿与录音</h1><span class="pill">${s.archived?'已归档':s.published?'已发布 · 可继续改稿':'草稿'}</span></div>
-  <div class="editor-columns">${contents}<div class="card editor-manuscript"><form id="edit-form">${input('title','标题',s.title)}${area('text',html(editingChapter?.title||'故事正文'),editingChapter?.text??s.text,16)}
+  return `<div class="wrap section-page editing-desk">${state.tourV2?.story===s.id?coach(3)+coach(4):''}${act('create','我的稿架','light')}<div class="head"><div class="row book-heading"><img src="${html(cover(s.cover))}" alt="故事封面"><div><small>书名</small><h1 data-book-title>${html(s.title)}</h1></div>${act('rename-book','改书名','light')}${cloud?act('generate-cover','生成封面','secondary'):''}</div><span class="pill">${s.archived?'已归档':s.published?'已发布 · 可继续改稿':'草稿'}</span></div>${s.coverError?'<p role="status">'+html(s.coverError)+'</p>':''}
+  <div class="editor-columns">${contents}<div class="card editor-manuscript"><form id="edit-form">${editingChapter?`<div class="row between"><h2>${html(editingChapter.title)}</h2>${editingChapter.number?act('rename-chapter','改章名','light'):''}</div>`:''}
+  ${area('text','正文',editingChapter?.text??s.text,16)}<small class="word-count" data-word-count title="汉字逐字计，英文单词和数字串各计一字">${manuscriptWords(editingChapter?.text??s.text)} 字</small>
   <small id="save-state">${cloud?'草稿自动同步到家庭书架':'草稿自动保存于当前浏览器'}</small><details><summary>封面、系列与版本</summary>${pick('cover','封面主题',s.cover?.startsWith('cover-')?[...covers,[s.cover,'我的图片','flower']]:covers,s.cover)}${cloud?'<label>上传自己的封面<input type="file" accept="image/png,image/jpeg,image/webp" id="cover-upload"></label>':''}${input('series','系列',s.series)}
   <div class="check-list">${s.versions.map((v,i)=>act('restore','恢复「'+html(v.title)+'」 · '+new Date(v.at).toLocaleTimeString(),'secondary',String(i))).join('')||'保存版本后可在这里恢复。'}</div></details>
   <p role="status" ${s.writeError?'':'hidden'}>${html(s.writeError)}</p><div class="actions">${submitBtn('保存版本')}${act('rewrite','改写一段','secondary')}${s.failedWrite&&s.failedWrite.actor===cloudAdult?act('retry-write','继续写作（已完成 '+Number(s.failedWrite.completed)+' 章）','primary'):!s.text?act('regen','生成草稿','secondary'):''}</div></form></div>
   <aside class="card editor-voice"><h2>${editingChapter?'本章配音':'给故事配音'}</h2>
-  ${pick('voice','声音',voices,state.prefs[state.kid]?.voice||voices[0][0])}<div class="actions">${act('short-preview','试听一句')}${act('record',editingChapter?'生成本章朗读':'生成朗读','primary')}</div>
+  ${pick('voice','声音',voiceChoices(),state.prefs[state.kid]?.voice)}<div class="actions">${act('short-preview','试听一句')}${act('record',editingChapter?'生成本章朗读':'生成朗读','primary')}</div>
   ${cloud&&failed&&failed.actor===cloudAdult?'<p>上次已保存 '+Number(failed.completed||0)+' 段。</p>'+act('retry-voice','继续生成剩余片段'):''}
   ${recordingRows(s,recordings)}</aside></div>
   ${earlier.length?'<details class="card"><summary>其他已存录音</summary>'+recordingRows(s,earlier)+'</details>':''}
@@ -220,14 +245,17 @@ function failedVoiceFor(s,chapter){
 }
 function storeForm(){
   const f=$('#edit-form'),s=story(routeId);if(!f||!s)return true;
-  const d=new FormData(f),body=d.get('text'),title=d.get('title'),series=d.get('series');
+  const d=new FormData(f),body=d.get('text'),series=d.get('series');
+  if(body!==(editingChapter?.text??s.text)&&body.includes('章')&&manuscriptChapters(body).some(ch=>[...(ch.name||'')].length>chapterTitleLimit)){
+    $('#save-state').textContent='章名最多 '+chapterTitleLimit+' 个字符，请缩短后保存。';return false;
+  }
   const text=editingChapter?.text===body?s.text:replaceChapter(s.text,editingChapter,body);
-  if(used()+bytes(text)+bytes(title)+bytes(series)-bytes(s.text)-bytes(s.title)-bytes(s.series)>limitBytes){notify('空间不足，新输入仍在编辑框内。');return false;}
+  if(used()+bytes(text)+bytes(series)-bytes(s.text)-bytes(s.series)>limitBytes){notify('空间不足，新输入仍在编辑框内。');return false;}
   if(editingChapter && text!==s.text){
     editingChapter.end+=text.length-s.text.length;
     editingChapter.text=body;
   }
-  Object.assign(s,{text,title,series,cover:d.get('cover'),updated:Date.now()});save();return true;
+  Object.assign(s,{text,series,cover:d.get('cover'),updated:Date.now()});save();return true;
 }
 function snapshot(s,next=s){
   const version={title:s.title,text:s.text,at:Date.now()};
@@ -240,9 +268,25 @@ on('mode',()=>{importMode=!importMode;render()});on('prompt',id=>{const field=$(
 on('edit',id=>go('edit',id));on('studio-filter',id=>{studioTab=id;render()});
 document.addEventListener('input',e=>{
   if(e.target.closest('#new-story')){const key={title:'import-title',body:'import-body',idea:'story-idea'}[e.target.name];if(key&&!cloud)sessionStorage.setItem(key,e.target.value);}
+  if(e.target.matches('#edit-form [name=text]'))$('[data-word-count]').textContent=manuscriptWords(e.target.value)+' 字';
   if(e.target.closest('#edit-form')&&storeForm())$('#save-state').textContent=cloud?'正在同步草稿…':'已保存草稿';
 });
-document.addEventListener('change',e=>{if(e.target.closest('#edit-form'))storeForm()});
+document.addEventListener('change',e=>{
+  if(e.target.closest('#edit-form')&&storeForm()&&e.target.name==='cover')$('.book-heading img').src=cover(e.target.value);
+});
+function renameTitle(chapter){
+  const s=story(routeId),section=chapter?editingChapter:null;
+  if(!storeForm() || (chapter&&!section?.number))return;
+  const label=chapter?'章名':'书名',limit=chapter?chapterTitleLimit:bookTitleLimit;
+  dialog('修改'+label,input('name',label+'（最多 '+limit+' 字）',chapter?section.name:s.title,limit*2),submitBtn('保存'+label),d=>{
+    const name=checkTitle(d.get('name'),limit);
+    const next=chapter?{title:s.title,text:s.text.slice(0,section.headingStart)+section.number+' '+name+s.text.slice(section.start)}:{title:name,text:s.text};
+    if(next.title!==s.title||next.text!==s.text)snapshot(s,next);
+    accepted();render();
+  });
+}
+on('rename-book',()=>renameTitle(false));
+on('rename-chapter',()=>renameTitle(true));
 on('select-chapter',index=>{
   if(index===String(editingChapter?.index)||!storeForm())return;
   const scroll=$('.chapter-list').scrollTop;
@@ -275,6 +319,7 @@ function rewriteParagraph(){
     }else proposed=wish.includes('短')?paras[idx].split(/[，。]/)[0]+'。':'夜色轻轻落下来。'+paras[idx].replace(/[！!]/g,'。');
     dialog('确认改写',area('replacement','改写结果（可编辑）',proposed,4),submitBtn('替换这一段'),v=>{
       const edited=v.get('replacement').trim();if(!edited)throw Error('请输入正文。');const next=paras.map((p,i)=>i===idx?edited:p).join('\n\n');
+      for(const ch of manuscriptChapters(edited))if(ch.name)checkTitle(ch.name,chapterTitleLimit);
       snapshot(s,{title:s.title,text:replaceChapter(s.text,editingChapter,next)});accepted();render();
     });
   });
@@ -293,7 +338,7 @@ on('record',()=>{
   if(!take.input||!s.title.trim()){notify('请先补全标题和正文。');return;}
   const same=s.recordings.find(r=>r.chapter===take.chapter&&r.text===take.input&&r.voice===v&&(!cloud||r.provider===(configsFor('voice').find(c=>c.preferred)||configsFor('voice')[0])?.provider));
   if(same){notify('已找到相同朗读，可以直接试听或发布。');return;}
-  withService('voice',()=>confirmAction('生成「'+take.title+'」的朗读？',take.input.length+' 字 · '+v+(cloud?'。将发送给所选服务商并按其价格计费。':'。本次使用本地预演。'),'生成朗读',()=>beginJob(s,'voice',v,take)));
+  withService('voice',()=>confirmAction('生成「'+take.title+'」的朗读？',manuscriptWords(take.input)+' 字 · '+v+(cloud?'。将发送给所选服务商并按其价格计费。':'。本次使用本地预演。'),'生成朗读',()=>beginJob(s,'voice',v,take)));
 });
 async function sayPreview(text,style){
   stopPlayback();const token=speechRun,voice=await localMandarinVoice();
@@ -316,9 +361,11 @@ on('publish',rid=>{
     (publishedIds(s).includes(r.id)&&r.chapter!==undefined&&r.chapter!==record.chapter))
     .sort((a,b)=>a.chapter-b.chapter).map(r=>r.id);
   const audience=children().map(k=>`<label><input type="checkbox" name="kids" value="${html(k.id)}" ${(s.published?.kids||[state.kid]).includes(k.id)?'checked':''}>${html(k.name)}</label>`).join('');
-  const summary=record.chapter===undefined?'':'<p>发布「'+html(record.title)+'」后，所选听众可收听本书已发布的 '+recordingIds.length+' 章。</p>';
+  const publishTitle=record.chapter===undefined?s.title:manuscriptChapters(s.text)[record.chapter]?.title||record.title;
+  const summary=record.chapter===undefined?'':'<p>发布「'+html(publishTitle)+'」后，所选听众可收听本书已发布的 '+recordingIds.length+' 章。</p>';
   dialog('放进谁的书架？',summary+'<div class="check-list">'+audience+'</div>',submitBtn('确认发布'),d=>{
     const kids=d.getAll('kids');if(!kids.length)throw Error('至少选择一位听众。');
+    record.title=publishTitle;
     s.published={rid:recordingIds[0],kids,cover:s.cover,title:s.title};
     if(record.chapter!==undefined)s.published.tracks=recordingIds;
     s.archived=false;save();accepted();
