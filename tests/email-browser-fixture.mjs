@@ -5,9 +5,10 @@ import {resolve,extname,sep} from 'node:path';
 import {Miniflare,Response as FixtureResponse,WebSocketPair,convertV4MiniflareOptions} from 'miniflare';
 
 export async function emailBrowserFixture(){
-  const inbox=new Map(),narrated=[],voices=[],images=[];
+  const inbox=new Map(),narrated=[],voices=[],images=[],briefInputs=[];
+  let failOnce;
   let growDraft,advanceDraft,finishDraft,finishRevision,finishNarration;
-  const voiceReady=new Promise(resolve=>{finishNarration=resolve;});
+  let voiceReady=new Promise(resolve=>{finishNarration=resolve;});
   const moreLines=new Promise(resolve=>{growDraft=resolve;});
   const nextParagraph=new Promise(resolve=>{advanceDraft=resolve;});
   const chapterEnd=new Promise(resolve=>{finishDraft=resolve;});
@@ -35,6 +36,18 @@ export async function emailBrowserFixture(){
         images.push(await request.json());
         return Response.json({data:[{b64_json:readFileSync('web/assets/fox.webp').toString('base64')}]});
       }
+      if(request.url.startsWith('https://api.deepseek.com/v1/tools/tts?')){
+        const [client,server]=Object.values(new WebSocketPair());server.accept();
+        server.addEventListener('message',({data})=>{
+          const event=JSON.parse(data);
+          if(event.event==='text')narrated.push(event.text);
+          if(event.event==='finish_text'){
+            server.send(new Uint8Array(48000).buffer);
+            server.send(JSON.stringify({event:'finish',code:'success'}));
+          }
+        });
+        return new FixtureResponse(null,{status:101,webSocket:client});
+      }
       if(request.url.startsWith('https://api.openai.com/v1/realtime?')){
         const [client,server]=Object.values(new WebSocketPair());
         server.accept();
@@ -43,6 +56,9 @@ export async function emailBrowserFixture(){
           if(event.type==='session.update'){voices.push(event.session.audio.output.voice);server.send(JSON.stringify({type:'session.updated'}));}
           if(event.type==='response.create'){
             narrated.push(event.response.input[0].content[0].text);await voiceReady;
+            if(failOnce===narrated.at(-1)){
+              failOnce=null;server.send(JSON.stringify({type:'response.done',response:{status:'incomplete'}}));return;
+            }
             server.send(JSON.stringify({type:'response.output_audio.delta',delta:Buffer.alloc(48000).toString('base64')}));
             server.send(JSON.stringify({type:'response.done',response:{status:'completed'}}));
           }
@@ -51,6 +67,10 @@ export async function emailBrowserFixture(){
       }
       if(request.url==='https://api.openai.com/v1/chat/completions'){
         const {messages,stream}=await request.json();
+        if(messages[0].content.includes('撰写一段')){
+          briefInputs.push(messages.at(-1).content);
+          return Response.json({choices:[{finish_reason:'stop',message:{content:'巡游车穿过小城，在星光车站遇见等车的小兔，沿途的灯把回家的路照亮。'}}]});
+        }
         if(stream && messages.at(-1).content.includes('现在写第 3 章')){
           if(messages.at(-1).content.includes('上一稿实际为')){
             await revisedChapter;
@@ -91,7 +111,7 @@ export async function emailBrowserFixture(){
         }
       }
     }
-    return {url:(await mf.ready).href,narrated,voices,images,finishNarration,growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
+    return {url:(await mf.ready).href,narrated,voices,images,briefInputs,failVoiceOnce:text=>{failOnce=text;},holdNarration:()=>{voiceReady=new Promise(resolve=>{finishNarration=resolve;});},finishNarration:()=>finishNarration(),growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
       advanceCooldown:()=>db.prepare("UPDATE email_send_limits SET expires=0 WHERE bucket LIKE 'cooldown:%'").run(),
       close:()=>{finishNarration();growDraft();advanceDraft();finishDraft();finishRevision();return mf.dispose();}};
   }catch(error){await mf.dispose();throw error;}

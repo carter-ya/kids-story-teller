@@ -82,7 +82,7 @@ function configDialog(type,existing,after){
     validateConfig(d);
     const record={id:c.id||uid(),type,name:d.get('name').trim(),model:d.get('model').trim(),perDay:Number(d.get('perDay')),perStory:Number(d.get('perStory')),perMonth:Number(d.get('perMonth')),provider:d.get('provider'),endpoint:d.get('provider')==='custom'?d.get('endpoint').trim():'',share:d.has('share'),preferred:existing?c.preferred:!configsFor(type).length};
     if(existing)state.configs[state.configs.indexOf(existing)]=record;else state.configs.push(record);
-    save();accepted();if(after)after();else render();
+    save();accepted();if(after)return after();render();
   });
 }
 function validateConfig(d){
@@ -102,7 +102,7 @@ on('test-config',async(id,b)=>{
     await new Promise(r=>setTimeout(r,380));result.textContent='格式检查通过 · 前端预演未连接外部服务。';
   }catch(err){result.textContent=err.message;}finally{b.disabled=false;}
 });
-function withService(type,callback){if(configsFor(type).length)callback();else configDialog(type,null,callback);}
+function withService(type,callback){if(configsFor(type).length)return callback();return configDialog(type,null,callback);}
 on('add-config',type=>configDialog(type));on('config-edit',id=>{const c=state.configs.find(c=>c.id===id);configDialog(c.type,c)});
 on('default-config',id=>{const c=state.configs.find(x=>x.id===id);configsFor(c.type).forEach(x=>x.preferred=x.id===id);save();render()});
 on('config-delete',id=>{const c=state.configs.find(x=>x.id===id);confirmAction('删除这项配置？','已有故事和已发布朗读仍可使用。','删除',()=>{state.configs=state.configs.filter(x=>x.id!==id);const list=configsFor(c.type);if(list.length&&!list.some(x=>x.preferred))list[0].preferred=true;save();render()})});

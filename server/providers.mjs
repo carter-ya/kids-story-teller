@@ -17,13 +17,20 @@ const openaiDirections={
   shimmer:'声调轻盈，带一点惊喜，适合童话场景。',
   verse:'对白起伏鲜明，用节奏区分不同角色。'
 };
+const childRoles={
+  '小小探险家':{openai:'ash',category:'童声·男',direction:'用男童角色的轻快口吻讲故事，音色稍高，咬字清楚，在发现新事物时带出好奇。'},
+  '星星信使':{openai:'shimmer',category:'童声·女',direction:'用女童角色的明亮口吻讲故事，声音轻盈，停顿自然。'}
+};
+const voiceCategory={marin:'女声',cedar:'男声',stella:'女声',tide:'男声',alloy:'中性声',ash:'男声',ballad:'男声',coral:'女声',echo:'男声',sage:'中性声',shimmer:'女声',verse:'中性声'};
 export function narratorChoices(provider){
   const presets=Object.entries(voiceStyles).map(([id,preset],i)=>({
-    id,name:preset[provider],description:provider==='openai'?preset.direction:i===0?'女声，跟随原文标点停顿。':'男声，跟随原文标点停顿。'
+    id,name:preset[provider],category:voiceCategory[preset[provider]],description:provider==='openai'?preset.direction:i===0?'女声，跟随原文标点停顿。':'男声，跟随原文标点停顿。'
   }));
-  return provider==='openai'?presets.concat(Object.entries(openaiDirections).map(([id,description])=>({id,name:id,description}))):presets;
+  if(provider!=='openai')return presets;
+  return [...presets,...Object.entries(openaiDirections).map(([id,description])=>({id,name:id,category:voiceCategory[id],description})),
+    ...Object.entries(childRoles).map(([id,role])=>({id,name:id,category:role.category,description:'角色演绎 · '+role.direction}))];
 }
-export const hasStyle=(style,provider)=>Object.hasOwn(voiceStyles,style)||(provider==='openai'&&Object.hasOwn(openaiDirections,style));
+export const hasStyle=(style,provider)=>Object.hasOwn(voiceStyles,style)||(provider==='openai'&&(Object.hasOwn(openaiDirections,style)||Object.hasOwn(childRoles,style)));
 export function sections(text,limit=340){
   const parts=[];let current='';
   for(const phrase of text.match(/[^。！？!?；;\n]+[。！？!?；;\n]*|[。！？!?；;\n]+/gu)||[]){
@@ -48,7 +55,7 @@ function checkProviderStatus(status){
 }
 async function synthesize(provider,key,style,text,append,connect,base){
   requireValue(hasStyle(style,provider),400,'所选服务不支持这个声音。');
-  const preset=voiceStyles[style]||{openai:style,direction:openaiDirections[style]},isOpenAI=provider==='openai';
+  const preset=voiceStyles[style]||childRoles[style]||{openai:style,direction:openaiDirections[style]},isOpenAI=provider==='openai';
   const url=(base||'https://api.'+provider+'.com/v1')+(isOpenAI?'/realtime?model='+realtime:'/tools/tts?format=pcm&voice_id='+preset.deepseek);
   const res=await connect(url,{headers:{Upgrade:'websocket',Authorization:'Bearer '+key},redirect:'manual',signal:AbortSignal.timeout(20000)});
   checkProviderStatus(res.status);const ws=res.webSocket;if(!ws)throw voiceFailure();
@@ -113,7 +120,7 @@ export async function generateCover(job,key,connect=fetch){
   const response=await connect(job.endpoint+'/images/generations',{
     method:'POST',redirect:'manual',signal:AbortSignal.timeout(240000),
     headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-    body:JSON.stringify({model:job.model,prompt:'为儿童故事绘制适合家庭书架的彩色绘本封面，不添加文字。\n'+job.input,
+    body:JSON.stringify({model:job.model,prompt:'为儿童故事绘制适合家庭书架的彩色绘本封面。依据以下故事简介，选取一个能代表主题的画面，突出主角、场景和情绪，不拼贴分镜，不添加文字。\n'+job.input,
       size:'1024x1024',quality:'medium',output_format:'webp',output_compression:72,n:1})
   });
   checkProviderStatus(response.status);

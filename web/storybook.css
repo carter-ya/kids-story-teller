@@ -268,3 +268,17 @@ body:has(#mini:not([hidden])) [data-reader-end]{scroll-margin-bottom:7rem}
 .editor-voice [role=listbox]{width:max-content;max-width:min(100%,90vw)}
 .media-progress:empty{display:none}
 @media(max-width:540px){.book-heading{gap:8px}.book-art img{width:48px;height:60px}.chapter-badge{font-size:.66rem}.title-pen{width:30px}.work-menu summary{font-size:.85rem}}
+
+.chapter-badge{display:inline-grid;place-items:center;position:relative;min-width:23px;height:23px;padding:0 3px;border-radius:8px;line-height:1;font-size:.9rem}
+.chapter-badge .sr-only{white-space:nowrap}
+.voice-caption{grid-template-columns:auto 1fr;align-items:center;column-gap:5px}
+.voice-caption small{grid-column:1 / -1}
+.voice-category{justify-self:start;background:#f3e6c9}
+@media(max-width:540px){.chapter-badges{gap:2px}.chapter-badge{min-width:17px;height:19px;font-size:.78rem;padding:0 1px}}
+
+.chapter-nav-title{display:flex;align-items:center;justify-content:space-between;gap:2px;margin-bottom:8px}
+.chapter-nav-title h2{margin:0;padding-right:0}
+.chapter-nav-title button{display:grid;place-items:center;flex:none;width:26px;height:28px;padding:0;border:0;background:transparent;color:var(--ink);cursor:pointer}
+.badge-legend ul{display:flex;flex-wrap:wrap;gap:8px 16px;padding:0;list-style:none}
+.badge-legend li{display:inline-flex;align-items:center;gap:5px}
+@media(max-width:540px){.chapter-nav-title{flex-wrap:wrap}.chapter-nav-title button{width:22px}}

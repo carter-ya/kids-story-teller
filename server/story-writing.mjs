@@ -34,6 +34,11 @@ function readObject(raw) {
 }
 
 export async function writeStep(job, complete) {
+  if (job.kind === 'synopsis') {
+    const summary=(await complete('为这部儿童故事或指定章节撰写一段 80 至 160 字的中文简介。通读所给全部素材，概括主角、目标、关键转折、代表性场景和情绪，不增添原稿没有的细节。只输出连贯简介。')).trim();
+    requireValue(summary.length>0&&summary.length<=1600,502,'写作服务返回的简介长度不合适，请重试。');
+    return {text:summary};
+  }
   if (job.kind === 'rewrite') {
     return {text:await complete('按照家长的修改要求润色儿童故事的这一段。只输出替换用的一个段落，保持人物、事实和人称一致，避免惊吓。')};
   }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {narrate,sections,writeStory} from '../server/providers.mjs';
+import {narrate,narratorChoices,sections,writeStory} from '../server/providers.mjs';
 
 function connection(provider,eventLog,fail){
   return async(url,options)=>{
@@ -44,6 +44,28 @@ test('each additional Realtime voice is sent by name and unavailable for DeepSee
     assert.equal(events[0].session.audio.output.voice,style);
     await assert.rejects(narrate({...job,provider:'deepseek'},'sample-value',()=>assert.fail('Unexpected request')),/不支持这个声音/);
   }
+});
+test('child character categories select their base voice and direct the performance',async()=>{
+  const options=narratorChoices('openai');
+  assert.deepEqual(new Set(options.map(v=>v.category)),new Set(['男声','女声','中性声','童声·男','童声·女']));
+  assert.deepEqual(narratorChoices('deepseek').map(v=>v.category),['女声','男声']);
+  for(const [style,voice,role] of [['小小探险家','ash','男童'],['星星信使','shimmer','女童']]){
+    const events=[],job={style,input:'晚安。',reserve:10000};
+    await narrate({...job,provider:'openai'},'sample-value',connection('openai',events,false));
+    assert.equal(events[0].session.audio.output.voice,voice);
+    assert.ok(events[1].response.instructions.includes(role));
+    await assert.rejects(narrate({...job,provider:'deepseek'},'sample-value',()=>assert.fail('Unexpected request')),/不支持这个声音/);
+  }
+});
+test('synopsis reads the full source once without planning a new story',async()=>{
+  const job={kind:'synopsis',input:'故事时长10分钟。第一章出发。最后一章回家。',model:'fixture',provider:'openai'};
+  let calls=0;
+  const result=await writeStory(job,'fixture',async(_url,request)=>{
+    const {messages}=JSON.parse(request.body);calls++;
+    assert.match(messages[0].content,/简介/);assert.equal(messages.at(-1).content,job.input);
+    return Response.json({choices:[{finish_reason:'stop',message:{content:'小兔离开家看世界，最后找到归途。'}}]});
+  });
+  assert.equal(calls,1);assert.deepEqual(result,{text:'小兔离开家看世界，最后找到归途。'});
 });
 test('segmentation preserves every character and punctuation',()=>{
   const text='月亮。\n小狐狸轻轻说：“晚安！”'+ '光'.repeat(400);
