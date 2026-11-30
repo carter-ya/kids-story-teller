@@ -60,7 +60,7 @@ function loadItem(item,preview=false){
 }
 function openPlayer(id,auto,recording){
   const item=listed().find(i=>i.id===id);if(!item)return;
-  loadItem({...item,...item.tracks?.find(r=>r.recording===recording)},!signedIn);go('player',id);if(auto)play();
+  loadItem({...item,...item.tracks?.find(r=>r.recording===(recording||item.recording))},!signedIn);go('player',id);if(auto)play();
 }
 function updateMini(){
   const mini=$('#mini');
@@ -92,7 +92,7 @@ function syncPlayer(){
 }
 function playerPage(){
   const book=listed().find(i=>i.id===routeId);
-  const item=book && {...book,...(book.id===now?.id && book.tracks?.find(r=>r.recording===now.recording))};
+  const item=book && {...book,...book.tracks?.find(r=>r.recording===(book.id===now?.id?now.recording:book.recording))};
   if(!item)return '<div class="wrap">'+empty('这篇故事已离开书架','回到书架挑一篇吧。',act('back-shelf','我的书架'))+'</div>';
   loadItem(item,!signedIn);
   const bedtime=sleepLabel();

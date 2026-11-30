@@ -6,7 +6,8 @@ import {Miniflare,Response as FixtureResponse,WebSocketPair,convertV4MiniflareOp
 
 export async function emailBrowserFixture(){
   const inbox=new Map(),narrated=[],voices=[],images=[];
-  let growDraft,advanceDraft,finishDraft,finishRevision;
+  let growDraft,advanceDraft,finishDraft,finishRevision,finishNarration;
+  const voiceReady=new Promise(resolve=>{finishNarration=resolve;});
   const moreLines=new Promise(resolve=>{growDraft=resolve;});
   const nextParagraph=new Promise(resolve=>{advanceDraft=resolve;});
   const chapterEnd=new Promise(resolve=>{finishDraft=resolve;});
@@ -37,11 +38,11 @@ export async function emailBrowserFixture(){
       if(request.url.startsWith('https://api.openai.com/v1/realtime?')){
         const [client,server]=Object.values(new WebSocketPair());
         server.accept();
-        server.addEventListener('message',({data})=>{
+        server.addEventListener('message',async({data})=>{
           const event=JSON.parse(data);
           if(event.type==='session.update'){voices.push(event.session.audio.output.voice);server.send(JSON.stringify({type:'session.updated'}));}
           if(event.type==='response.create'){
-            narrated.push(event.response.input[0].content[0].text);
+            narrated.push(event.response.input[0].content[0].text);await voiceReady;
             server.send(JSON.stringify({type:'response.output_audio.delta',delta:Buffer.alloc(48000).toString('base64')}));
             server.send(JSON.stringify({type:'response.done',response:{status:'completed'}}));
           }
@@ -90,8 +91,8 @@ export async function emailBrowserFixture(){
         }
       }
     }
-    return {url:(await mf.ready).href,narrated,voices,images,growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
+    return {url:(await mf.ready).href,narrated,voices,images,finishNarration,growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
       advanceCooldown:()=>db.prepare("UPDATE email_send_limits SET expires=0 WHERE bucket LIKE 'cooldown:%'").run(),
-      close:()=>{growDraft();advanceDraft();finishDraft();finishRevision();return mf.dispose();}};
+      close:()=>{finishNarration();growDraft();advanceDraft();finishDraft();finishRevision();return mf.dispose();}};
   }catch(error){await mf.dispose();throw error;}
 }

@@ -64,7 +64,7 @@ const pick = (() => {
   return function(name,label,choices,value) {
     if(!choices.length)return '';
     const selected=choices.find(c=>c[0]===value)||choices[0];
-    const content=c=>icon(c[2]||'flower',20)+escape(c[1]);
+    const content=c=>icon(c[2]||'flower',20)+(c[3]?'<span class="voice-caption">'+escape(c[1])+'<small>'+escape(c[3])+'</small></span>':escape(c[1]));
     const id='pick-'+name;
     return '<div class="picker"><span class="picker-label" id="'+id+'-label">'+escape(label)+'</span>'+
       '<input type="hidden" name="'+name+'" value="'+escape(selected[0])+'"><button type="button" role="combobox" aria-expanded="false" aria-controls="'+id+'-options" aria-labelledby="'+id+'-label"  >'+content(selected)+icon('chevron-down',15)+'</button>'+

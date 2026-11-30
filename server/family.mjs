@@ -1,3 +1,4 @@
+import {narratorChoices} from './providers.mjs';
 import {sendEmailCode,verifyEmailCode} from './email.mjs';
 import {owner,accountList} from './accounts.mjs';
 import {admin,ApiError,hash,json,newToken,readJson,requireValue,validProvider} from './common.mjs';
@@ -21,7 +22,7 @@ async function sessionResponse(req,env,family,kid,old,extra={},adult='owner'){
 }
 export async function apiSession(req,env,path,session){
   if(path==='/api/session'&&req.method==='GET'){
-    return json({cloud:true,turnstileSiteKey:env.TURNSTILE_SITE_KEY||'',family:session?.family||null,kid:session?.kid||null,adult:session?.kid?null:session?.adult});
+    return json({cloud:true,voices:{openai:narratorChoices('openai'),deepseek:narratorChoices('deepseek')},turnstileSiteKey:env.TURNSTILE_SITE_KEY||'',family:session?.family||null,kid:session?.kid||null,adult:session?.kid?null:session?.adult});
   }
   if(req.method!=='POST')return;
   if(path==='/api/session/email/send')return sendEmailCode(req,env);

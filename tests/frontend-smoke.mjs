@@ -171,7 +171,6 @@ try {
     await click('#dialog-actions [type=submit]');assert.match(await js("document.querySelector('#dialog-error').textContent"),/48/);
     await fill('#dialog [name=name]','星光巡游');await click('#dialog-actions [type=submit]');
     assert.equal(await js("document.querySelector('[data-book-title]').textContent"),'星光巡游');
-    await captureDesign('chapter-recording');
     await click('[data-nav=family]');await click('[data-act=family-tab][data-id=services]');
     await click('[data-act=add-config][data-id=voice]');
     assert.equal(await js("document.querySelector('[name=keyFrom]').value"),await js("cloudServices.find(s=>s.type==='write').id"));
@@ -220,14 +219,28 @@ try {
     await click('[data-nav=create]');await click('[data-act=edit][data-id="'+bookId+'"]');
     assert.equal(await js("document.querySelectorAll('#pick-voice-options [role=option]').length"),10);
     await click('[aria-controls=pick-voice-options]');await click('#pick-voice-options [data-value=coral]');
-    await click('[data-act=record]');await click('#dialog-actions [type=submit]');
+    assert.ok(await js("Array.from(document.querySelectorAll('#pick-voice-options [role=option]')).every(o=>o.querySelector('small')?.textContent)"));
+    await click('[data-act=record]');
+    assert.equal(await js("!!document.querySelector('#edit-form') && !document.querySelector('#job-reader')"),true);
+    await until(()=>fixture.narrated.length===1,'voice request started');
+    await click('[data-act=select-chapter][data-id="0"]');await js('flushCloud()');await reload();await exists('#edit-form');
+    assert.equal(await js("document.querySelector('[data-act=record]').disabled"),true);
+    assert.match(await js("document.querySelectorAll('[data-chapter-badges]')[1].textContent"),/配音中/);
+    await js("document.querySelector('[name=text]').focus()");
+    fixture.finishNarration();
+    await until(()=>js("!state.jobs[routeId]"),'voice completed while reading another chapter');
+    assert.equal(await js("document.activeElement===document.querySelector('[name=text]')"),true);
+    assert.equal(await js("!!document.querySelector('[data-act=audition]')"),false);
+    await click('[data-act=select-chapter][data-id="1"]');
+    assert.equal(await js("document.querySelector('[data-act=record]').textContent"),'试听已有朗读');
+    await click('[data-act=record]');await exists('#dialog[open] [data-act=toggle]');await click('#dialog-actions [type=submit]');
     await exists('[data-act=audition]');assert.deepEqual(fixture.narrated,['小兔在第二站下车。']);
     assert.deepEqual(fixture.voices,['coral']);
     await click('[data-act=rename-chapter]');await fill('#dialog [name=name]','星'.repeat(25));
     await click('#dialog-actions [type=submit]');assert.match(await js("document.querySelector('#dialog-error').textContent"),/24/);
     await fill('#dialog [name=name]','星光车站');await click('#dialog-actions [type=submit]');
-    assert.equal(await js("document.querySelector('.chapter-list [aria-current]').textContent"),'第2章 星光车站');
-    await click('[data-act=generate-cover]');await exists('#dialog [name=model]');
+    assert.equal(await js("document.querySelector('.chapter-list [aria-current] .chapter-name').textContent"),'第2章 星光车站');
+    await click('.book-art');await click('[data-act=generate-cover]');await exists('#dialog [name=model]');
     assert.equal(await js("document.querySelector('#dialog [name=model]').value"),'gpt-image-2');
     await click('#dialog-actions [type=submit]');await fill('[name=description]','嘟嘟在星光车站等小兔');
     await click('#dialog-actions [type=submit]');await exists('.book-heading img[src^="/api/covers/"]');
@@ -235,7 +248,23 @@ try {
     assert.equal(fixture.images[0].output_format,'webp');assert.equal(fixture.images[0].model,'gpt-image-2');
     const coverPath=await js("document.querySelector('.book-heading img').getAttribute('src')");
     assert.equal(await js("fetch("+JSON.stringify(coverPath)+").then(r=>r.headers.get('content-type'))"),'image/webp');
+    assert.equal(await js("document.querySelector('.chapter-art img').getAttribute('src')"),coverPath);
+    assert.match(await js("document.querySelector('.chapter-list [aria-current] .chapter-badges').textContent"),/沿用书封已有配音未上架/);
+    await click('.chapter-art [data-act=cover-options]');await click('#dialog-actions [type=submit]');
+    assert.equal(fixture.images.length,1);
+    await click('.chapter-art [data-act=cover-options]');await click('#dialog [data-act=generate-cover]');
+    assert.match(await js("document.querySelector('[name=description]').value"),/星光车站/);
+    await click('#dialog-actions [type=submit]');
+    await until(()=>js("document.querySelector('.chapter-list [aria-current] .chapter-badges').textContent.includes('已生成章封')"),'generated chapter cover');
+    const chapterPath=await js("document.querySelector('.chapter-art img').getAttribute('src')");
+    assert.notEqual(chapterPath,coverPath);assert.equal(fixture.images.length,2);
     await click('[data-act=publish]');await click('#dialog-actions [type=submit]');await js('flushCloud()');
+    assert.match(await js("document.querySelector('.chapter-list [aria-current] .chapter-badges').textContent"),/已有配音已上架/);
+    if(process.env.STORY_DESIGN_SHOTS){await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});await js('scrollTo(0,0)');await until(()=>js("!document.querySelector('#notice').textContent"),'cleared publication notice');await captureDesign('chapter-recording');}
+    await click('.chapter-art [data-act=cover-options]');await click('[aria-controls=pick-art-options]');await click('#pick-art-options [data-value=""]');
+    await click('#dialog-actions [type=submit]');
+    assert.equal(await js("document.querySelector('.chapter-art img').getAttribute('src')"),coverPath);
+    assert.equal(fixture.images.length,2);await js('flushCloud()');
     await click('[data-nav=family]');await click('[data-act=family-tab][data-id=members]');await click('[data-act=lock]');await exists('.hero-art');
     assert.equal(await js("adult"),false);
     assert.equal(await js("state.stories.length"),1);
@@ -244,6 +273,7 @@ try {
     assert.equal(await js("state.stories[0].recordings[0].title"),'第2章 星光车站');
     await click('.cover[data-id="'+bookId+'"]');await exists('[name=play-chapter]');
     await until(()=>js("audio.currentTime>0"),'published chapter audio');
+    assert.equal(await js("document.querySelector('.record-sleeve img').getAttribute('src')"),chapterPath);
     assert.equal(await js("document.querySelector('.letter-text').textContent"),'小兔在第二站下车。');
     await click('[data-nav=create]');await verifyMailbox(owner);await exists('#new-story');
     await click('[data-nav=family]');await click('[data-act=invite-adult]');await fill('[name=name]','测试照护者');
@@ -272,8 +302,8 @@ try {
   assert.match(await js("document.querySelector('.coach').textContent"),/3 \/ 5/);
   assert.equal(await js("document.querySelector('[data-book-title]').textContent"),'小狐狸的羽毛来信');
   await fill('[name=text]','小狐狸在云朵上吃晚餐。晚安。');await click('#edit-form [type=submit]');
-  await click('[data-act=record]');await click('#dialog-actions [type=submit]');await click('#dialog-actions [type=submit]');
-  await exists('[data-reader-saved]');assert.equal(await js("document.querySelector('[data-reader-saved]').textContent"),'小狐狸在云朵上吃晚餐。晚安。');
+  await click('[data-act=record]');await click('#dialog-actions [type=submit]');await click('[data-act=record]');
+  await exists('[data-media-progress]');assert.equal(await js("document.querySelector('[name=text]').value"),'小狐狸在云朵上吃晚餐。晚安。');
   await exists('[data-act=publish]');assert.match(await js("document.querySelector('.coach').textContent"),/4 \/ 5/);await click('[data-act=publish]');await click('#dialog-actions [type=submit]');
   await exists('[data-act=tour-listen]');await click('[data-act=tour-listen]');
   await exists('.storybook-player');assert.equal(await js('state.tourV2.step'),0);
@@ -284,8 +314,8 @@ try {
   for(const [index,body] of ['小狐狸收到了信。','小兔轻轻敲门。'].entries()){
     await click('[data-act=select-chapter][data-id="'+index+'"]');
     assert.equal(await js("document.querySelector('[name=text]').value"),body);
-    await click('[data-act=record]');await click('#dialog-actions [type=submit]');
-    await exists('[data-reader-saved]');assert.equal(await js("document.querySelector('[data-reader-saved]').textContent"),body);
+    await click('[data-act=record]');
+    await exists('[data-media-progress]');assert.equal(await js("document.querySelector('[name=text]').value"),body);
     await exists('[data-act=publish]');recordings.push(await js("document.querySelector('[data-act=publish]').dataset.id"));
     await click('[data-act=publish]');await click('#dialog-actions [type=submit]');
   }

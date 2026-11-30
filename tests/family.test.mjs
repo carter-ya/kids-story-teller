@@ -5,6 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import worker from '../server/worker.mjs';
 import {generation,runJob} from '../server/generation.mjs';
 import {getSecret} from '../server/family.mjs';
+import {collectAssets} from '../server/assets.mjs';
 
 function setup(){
   const db=new DatabaseSync(':memory:');
@@ -137,6 +138,24 @@ test('cover jobs reuse a queued request, account for the image once and release 
   assert.deepEqual(budget(),{reserved:0,media_bytes:image.length});
   assert.deepEqual(db.prepare('SELECT id FROM covers').all().map(row=>row.id),[job.id]);
   assert.equal(db.prepare('SELECT count(*) AS n FROM service_usage').get().n,2);
+});
+test('cover cleanup keeps edited chapter art and the last published chapter art until both are released',async()=>{
+  const {call,env,db,login}=setup(),{family}=(await login())[1];
+  const draft=crypto.randomUUID(),live=crypto.randomUUID(),unused=crypto.randomUUID();
+  const insert=db.prepare('INSERT INTO covers(family,id,bytes,touched) VALUES(?,?,20,0)');
+  for(const id of [draft,live,unused])insert.run(family,id);
+  const book={id:'book',title:'星星',text:'第1章 回家',versions:[],cover:'fox',
+    chapterCovers:{'第1章':{id:'cover-'+draft,source:'generated'}},recordings:[{id:'take',cover:'cover-'+live}],
+    published:{rid:'take',tracks:['take'],kids:['kid'],cover:'fox'}};
+  const state={people:[{id:'kid',kind:'孩子',name:'星星'}],stories:[book],configs:[]};
+  assert.equal((await call('library','PUT',{state,revision:0}))[0],200);
+  await collectAssets(env);
+  const stored=()=>db.prepare('SELECT id FROM covers ORDER BY id').all().map(row=>row.id);
+  assert.deepEqual(stored(),[draft,live].sort());
+  book.published=null;delete book.chapterCovers;
+  assert.equal((await call('library','PUT',{state,revision:1}))[0],200);
+  db.prepare('UPDATE covers SET touched=0').run();await collectAssets(env);
+  assert.deepEqual(stored(),[]);
 });
 test('private audio enforces publication, withdrawal and byte ranges',async()=>{
   const {call,env,db,login}=setup(),{family}=(await login())[1];
