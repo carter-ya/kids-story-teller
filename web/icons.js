@@ -59,6 +59,39 @@ const icon = (() => {
     lantern: path('M8.2 7V5.7A3.6 3.6 0 0 1 12 2a3.6 3.6 0 0 1 3.8 3.7V7M6.5 7.7h11l1.2 2H5.3ZM7 10.1l-.9 7.3c0 1.5 2.4 2.5 5.9 2.5 3.4 0 5.9-1 5.9-2.5l-.9-7.3M8 21h8m-4.1-9.4c-.1 2.2-2.2 2.7-2 4.2.2 1.2 1 1.8 2.1 1.8 1.6 0 2.3-1.3 1.8-2.5-.3.6-.6.8-.9.9.1-1.9-.3-3.1-1-4.4Z'),
     paw: solid('M5.2 9.2c1.2-.5 2.6.5 3.2 2.2.5 1.7-.1 3.1-1.2 3.4-1.2.4-2.6-.6-3.1-2.2-.6-1.6-.1-3 1.1-3.4Zm3.4-5c1.3-.3 2.6 1 2.9 2.9.3 1.8-.6 3.3-1.9 3.5-1.2.2-2.4-1.1-2.7-2.9-.3-1.7.4-3.2 1.7-3.5Zm6.5 0c1.4.3 2.1 1.9 1.7 3.6-.4 1.8-1.6 3-2.9 2.7-1.2-.3-2-1.8-1.6-3.5.4-1.8 1.6-3 2.8-2.8Zm4.1 5.3c1.2.5 1.6 2 .9 3.6s-2.1 2.4-3.2 1.9c-1.3-.5-1.5-2-.8-3.5.7-1.6 2-2.4 3.1-2ZM12 11.5c1.4 0 2.4 1.1 3.3 2.6 1.4 2.2 3.3 2.6 3 4.6-.2 1.7-2.2 2.8-4.2 2-1.7-.7-2.4-.6-4.2 0-2 .6-4-.4-4.2-2-.3-2 1.5-2.6 3-4.8 1.1-1.6 2-2.4 3.3-2.4Z'),
   };
+  // Two-colour ink drawings for the small studio stamps.
+  const wash = d => '<path fill="var(--stamp-fill, #d8bf86)" d="' + d + '"/>';
+  const portrait = (hair, coat) => coat +
+    '<ellipse cx="12" cy="11" rx="6.4" ry="7.1" fill="#fff5dc"/>' +
+    hair + dot(9.7,11.5,.8) + dot(14.4,11.5,.8) + path('M10.7 14.3q1.3 1.1 2.6 0');
+  const collar = wash('M3.6 21c.6-3.1 3.8-4.6 6.2-5l2.2 2.7 2.3-2.7c2.8.5 5.6 2 6.1 5Z');
+  const scarf = wash('M5 21c.7-2.6 2.4-3.8 5.3-4.5l1.7 1.4 2-1.4c2.5.5 4.5 2 5.1 4.5Z');
+  Object.assign(drawings, {
+    'narrator-man': portrait(wash('M5.6 10.7C4 5.6 8.7 2 14 3.3c1 .3 2.3.3 3.6-.4l-.6 2c1.4.7 2 2.3 1.6 5.2-2.2-.6-3.6-2-4.4-3.5-1.7 2.1-4.8 3-8.6 4.1Z'), collar),
+    'narrator-woman': portrait(wash('M4.4 16.4c1.5-1.8.4-5.1 1.1-8.7 1.2-6.1 11-7.3 13.1-.8.9 3-.1 6.3 1.4 9.3l-3.1.8c1.2-4.3.5-6-1.3-8.9-1.8 2.1-5.2 3.7-9.2 4l.8 4.4Z'), collar),
+    'narrator-boy': portrait(wash('M5.4 9.5c-.4-3.4 1.9-6 5.4-6.2 3.5-.4 6.1 1.5 6.9 4.3l3.1.6c-.8 2.1-3.4 2.3-5.7 1.7L13 9Z') + path('M10.9 3.6q1.8 1.4 2.1 3.2'), scarf),
+    'narrator-girl': portrait(wash('M6 7.8C4 6.3 2.4 7.2 2.4 9.4c0 1.6.5 2.6-.7 4.3 3.3.3 4.6-1.9 4.3-5.9Zm12 0c2-1.5 3.6-.6 3.6 1.6 0 1.6-.5 2.6.7 4.3-3.3.3-4.6-1.9-4.3-5.9Z') +
+      wash('M5.7 9.6c-.4-4.1 2.6-6.6 6.6-6.6 3.8 0 6.3 2.8 6 6.5-2.6-.2-4.3-1.2-5.6-3.1l-.4 2.3Z'), scarf),
+    'narrator-neutral': wash('M9 5.8a3 3 0 0 1 6 0v6.4a3 3 0 0 1-6 0Z') + path('M6 11.7a6 6 0 0 0 12 0M12 18v3m-3.5 0h7M9.3 7.2h2m-2 3h2'),
+    'cover-painting': wash('m8.7 14.5 8.9-10.2q1.6-1.9 3-.6t-.4 3.1L10.5 16Z') +
+      path('M9.4 14.3c-4.9-1.4-3 4.6-6.6 5.2 3.5 2.8 9.7 0 7.6-3.8'),
+    'cover-error': wash('M4 4.5h12l4 4V20H4Z') + path('M15.5 4.8v4h4M12 10v4') + dot(12,17,1),
+    'cover-painted': wash('M20.5 12c0 3.2-2.9 2.8-4.7 2.6-1.7-.2-2.5 1-1.7 2.3 1.7 3.2-1.2 4.5-4.1 3.5C.4 17.6 2 6.3 10.4 4c5.2-1.3 10.1 2.5 10.1 8Z') +
+      dot(8,10,1.2)+dot(12.2,7.5,1.2)+dot(16.6,9.1,1.2),
+    'cover-uploaded': wash('M3 7h4l1.4-2.8h6.9L17 7h4v12H3Z') + path('M15.4 12.8a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 0 1 6.8 0Z') + dot(18.2,9.6,.7),
+    'cover-framed': path('M3 4h18v16H3Z') + wash('m4 17 5-6 3.2 3 3.8-4.5 4 5.2v3.5H4Z') + dot(7.4,7.8,1.2),
+    'cover-inherited': wash('M4.3 4.4h14.1v14.8H6.3q-2 0-2 1.6Z') + path('M18.4 19.2h-12q-2 0-2 1.6h15.3M8 4.5V19M12.1 4.6v6l1.8-1.3 1.8 1.3v-6'),
+    'audio-recording': path('M3.2 10v4m4-7v10m4.2-13v16m4.2-12v8') + dot(20,6,2),
+    'audio-paused': wash('M3.3 7h17.4v12a1.6 1.6 0 0 1-1.6 1.6H4.9A1.6 1.6 0 0 1 3.3 19Z') + path('M6.1 7V4h11.8v3m-8.2 3.8v6.1m4.5-6.1v6.1'),
+    'audio-ready': wash('M8 8.2V5.5l11-2.1v4Z') + path('M8 8v9.1m11-10v8.1') +
+      wash('M8 16.4c.6 2.1-1.3 4-3.3 3.8-2.7-.2-2.4-3.6-.1-4.3 1.1-.4 2.6-.5 3.4.5Zm11-2c.6 2.1-1.3 4-3.3 3.8-2.7-.2-2.4-3.6-.1-4.3 1.1-.4 2.6-.5 3.4.5Z'),
+    'audio-stale': path('M4.4 13.7a7.9 7.9 0 0 0 14.7 2.1M19.7 10A7.9 7.9 0 0 0 5.4 7.4m14.5-4v6.9h-6.5') + solid('m10 8.6 5 3.4-5 3.4Z'),
+    'audio-empty': path('M3.3 9h4.1l4.8-4v14l-4.8-4H3.3Z M16.1 9.3l4.7 5.4m0-5.4-4.7 5.4'),
+    'shelf-live': wash('M3.4 5.4h3.8v12.4H3.4Zm5.9-1.8h4v14.2h-4Zm6.1 3.2 3.6-.9 2.5 11.1-3.6.9Z') + path('M2.8 20.4h18.4m-17-11.2h2.2'),
+    'shelf-update': wash('M3.5 5h4v12h-4Zm6.2-1.4h3.8v13.4H9.7Z') + path('M2.5 20h18M18.4 15V7.4m-3 3.1 3-3.2 3.1 3.2'),
+    'shelf-empty': path('M3.7 5v12.5h16.6V5M3.7 20.3v-2.8m16.6 2.8v-2.8m-11.9-5.6h7.2'),
+    'book-archived': wash('M4.5 8h15v12h-15Z') + path('M3 4.4h18v4H3Zm6.5 8.2h5'),
+  });
   const heart = 'M12 20c-1.7-1.1-8.8-5.8-8.8-11.1 0-2.9 1.7-4.7 4.3-4.7 2.2 0 3.6 1.3 4.5 3 1.1-1.8 2.4-3 4.5-3 2.6 0 4.3 1.9 4.3 4.6 0 5.1-7 10.1-8.8 11.2Z';
   drawings.heart = path(heart);
   drawings['heart-fill'] = solid(heart);
@@ -75,12 +108,19 @@ const icon = (() => {
   return renderIcon;
 })();
 
-const studioSymbols={
-  '男声':'👨','女声':'👩','中性声':'🎙️','童声·男':'👦','童声·女':'👧','设备音色':'🎧',
-  '绘图中':'🖌️','绘图失败':'⚠️','已生成章封':'🎨','已上传章封':'📸','自选章封':'🌼','独立章封':'🖼️','沿用书封':'📖',
-  '配音中':'🎙️','配音中断':'🩹','已有配音':'🎵','配音待更新':'🔄','未配音':'🔇','已上架':'📚','未上架':'🧺','草稿':'✏️','已归档':'🗃️'
+const studioStamps = {
+  '男声': ['narrator-man','denim'], '女声': ['narrator-woman','plum'],
+  '童声·男': ['narrator-boy','ochre'], '童声·女': ['narrator-girl','rose'],
+  '中性声': ['narrator-neutral','pine'], '设备音色': ['headphones','slate'],
+  '绘图中': ['cover-painting','ochre'], '绘图失败': ['cover-error','rose'],
+  '已生成章封': ['cover-painted','plum'], '已上传章封': ['cover-uploaded','plum'],
+  '自选章封': ['flower','plum'], '独立章封': ['cover-framed','plum'], '沿用书封': ['cover-inherited','slate'],
+  '配音中': ['audio-recording','ochre'], '配音中断': ['audio-paused','rose'],
+  '已有配音': ['audio-ready','denim'], '配音待更新': ['audio-stale','ochre'], '未配音': ['audio-empty','slate'],
+  '已上架': ['shelf-live','pine'], '待更新上架': ['shelf-update','ochre'], '未上架': ['shelf-empty','slate'], '草稿': ['pen','ochre'], '已归档': ['book-archived','slate']
 };
-function studioBadge(label,tone=''){
-  if(!Object.hasOwn(studioSymbols,label))return '';
-  return '<span class="chapter-badge '+tone+'" title="'+label+'"><span aria-hidden="true">'+studioSymbols[label]+'</span><span class="sr-only">'+label+'</span></span>';
+function studioBadge(label,placement=''){
+  if(!Object.hasOwn(studioStamps,label))return '';
+  const [drawing,ink]=studioStamps[label];
+  return '<span class="chapter-badge stamp-'+ink+' '+placement+'" title="'+label+'">'+icon(drawing,20)+'<span class="sr-only">'+label+'</span></span>';
 }
