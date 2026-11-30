@@ -39,7 +39,7 @@ export async function configs(req,env,session,id){
   }
   requireValue(req.method==='PUT',405,'不支持此方法。');
   const c=await readJson(req,8192);validProvider(c.provider);
-  requireValue(['voice','write'].includes(c.type)&&typeof c.model==='string'&&(c.type==='voice'?c.model==='':/^[\w.:-]{1,100}$/.test(c.model)),400,'请选择声音或输入有效模型。');
+  requireValue(['voice','write','cover'].includes(c.type)&&(c.type!=='cover'||c.provider==='openai')&&typeof c.model==='string'&&(c.type==='voice'?c.model==='':/^[\w.:-]{1,100}$/.test(c.model)),400,'请选择声音或输入有效模型。');
   const endpoint=await approvedEndpoint(c.endpoint,c.provider,env);
   const limits=[c.perDay,c.perMonth,c.perStory].map(x=>Number(x||0));
   requireValue(limits.every(x=>Number.isSafeInteger(x)&&x>=0&&x<=1000000000),400,'用量上限须为非负整数。');
@@ -70,7 +70,7 @@ export async function checkConfig(req,env,session,id){
   const c=await serviceFor(env,session.family,id,session.adult);
   const key=await keyForConfig(env,session.family,c);
   const host=new URL(c.endpoint).host;
-  const use=c.type==='voice'?'配音':'写作';
+  const use=c.type==='voice'?'配音':c.type==='cover'?'绘图':'写作';
   const signal=AbortSignal.timeout(12000);
   async function lookup(path){
     try{return await fetch(c.endpoint+path,{headers:{Authorization:'Bearer '+key,Accept:'application/json'},redirect:'manual',signal});}
@@ -94,10 +94,10 @@ export async function checkConfig(req,env,session,id){
     await checkDenial(response);
     const prefix=host+'（HTTP '+response.status+'）';
     if(![403,404,405].includes(response.status))throw new ApiError(422,prefix+'：无法读取模型列表，请核对服务地址及兼容协议。');
-    if(c.type==='write' && c.model!=='.' && c.model!=='..'){
+    if(c.type!=='voice' && c.model!=='.' && c.model!=='..'){
       const model=await lookup('/models/'+encodeURIComponent(c.model));
       if(model.ok && (await model.json().catch(()=>null))?.id===c.model){
-        return json({message:host+' 已返回写作模型 '+c.model+' 的资料。'});
+        return json({message:host+' 已返回'+use+'模型 '+c.model+' 的资料。'});
       }
       if(!model.ok)await checkDenial(model);
     }
@@ -107,6 +107,6 @@ export async function checkConfig(req,env,session,id){
   }
   const answer=await response.json().catch(()=>null);
   requireValue(Array.isArray(answer?.data),422,host+' 返回了无法识别的模型列表，请核对 API 根地址。');
-  if(c.type==='write')requireValue(answer.data.some(m=>m?.id===c.model),422,host+' 的模型列表中没有 '+c.model+'，请核对模型名称及权限。');
-  return json({message:c.type==='write'?host+' 的模型列表包含 '+c.model+'。':host+' 的模型列表可读取。可在工作台试听一句验证配音权限。'});
+  if(c.type!=='voice')requireValue(answer.data.some(m=>m?.id===c.model),422,host+' 的模型列表中没有 '+c.model+'，请核对模型名称及权限。');
+  return json({message:c.type!=='voice'?host+' 的模型列表包含 '+c.model+'。':host+' 的模型列表可读取。可在工作台试听一句验证配音权限。'});
 }

@@ -1,13 +1,14 @@
 import {readCompletionStream,storyPreview} from './writing-stream.mjs';
 import {writeStep} from './story-writing.mjs';
-import {ApiError,requireValue} from './common.mjs';
+import {ApiError,readJson,requireValue} from './common.mjs';
 
 const realtime='gpt-realtime-2.1-mini';
 const voiceStyles={
   '温柔晚安':{openai:'marin',deepseek:'stella',direction:'声音柔和而清晰，略慢。段落间留出呼吸，结尾轻轻收声。'},
   '轻快晨读':{openai:'cedar',deepseek:'tide',direction:'声音亲切明亮，保持平稳。对白稍有变化，不夸张，不突然提高音量。'}
 };
-export const hasStyle=style=>Object.hasOwn(voiceStyles,style);
+const openaiVoices=['alloy','ash','ballad','coral','echo','sage','shimmer','verse'];
+export const hasStyle=(style,provider)=>Object.hasOwn(voiceStyles,style)||(provider==='openai'&&openaiVoices.includes(style));
 export function sections(text,limit=340){
   const parts=[];let current='';
   for(const phrase of text.match(/[^。！？!?；;\n]+[。！？!?；;\n]*|[。！？!?；;\n]+/gu)||[]){
@@ -31,7 +32,8 @@ function checkProviderStatus(status){
   if(message)throw new ApiError(502,message);
 }
 async function synthesize(provider,key,style,text,append,connect,base){
-  const preset=voiceStyles[style],isOpenAI=provider==='openai';
+  requireValue(hasStyle(style,provider),400,'所选服务不支持这个声音。');
+  const preset=voiceStyles[style]||{openai:style,direction:'语气亲切，清晰自然，段落间稍作停顿。'},isOpenAI=provider==='openai';
   const url=(base||'https://api.'+provider+'.com/v1')+(isOpenAI?'/realtime?model='+realtime:'/tools/tts?format=pcm&voice_id='+preset.deepseek);
   const res=await connect(url,{headers:{Upgrade:'websocket',Authorization:'Bearer '+key},redirect:'manual',signal:AbortSignal.timeout(20000)});
   checkProviderStatus(res.status);const ws=res.webSocket;if(!ws)throw voiceFailure();
@@ -91,6 +93,19 @@ export async function narrate(job,key,connect=fetch,checkpoint=null){
   }
   requireValue(size>44&&size<=capacity,502,'录音不完整。');
   return new Blob([wavHeader(size-44),...audio],{type:'audio/wav'});
+}
+export async function generateCover(job,key,connect=fetch){
+  const response=await connect(job.endpoint+'/images/generations',{
+    method:'POST',redirect:'manual',signal:AbortSignal.timeout(240000),
+    headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+    body:JSON.stringify({model:job.model,prompt:'为儿童故事绘制适合家庭书架的彩色绘本封面，不添加文字。\n'+job.input,
+      size:'1024x1024',quality:'medium',output_format:'webp',output_compression:72,n:1})
+  });
+  checkProviderStatus(response.status);
+  requireValue(response.ok,502,'封面生成失败，请检查绘图模型、用量与图片生成权限。');
+  const data=(await readJson(response,1500000)).data?.[0]?.b64_json;
+  requireValue(typeof data==='string' && data.length<=1333336,502,'服务商未返回 1 MB 以内的封面。');
+  return Uint8Array.from(atob(data),c=>c.charCodeAt(0));
 }
 export async function writeStory(job,key,connect=fetch,beforeCall=null,onPreview=null){
   const url=job.endpoint?job.endpoint+'/chat/completions':job.provider==='openai'?'https://api.openai.com/v1/chat/completions':'https://api.deepseek.com/chat/completions';
