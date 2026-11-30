@@ -8,7 +8,7 @@ export async function emailBrowserFixture(){
   const inbox=new Map(),narrated=[],voices=[],images=[],briefInputs=[];
   let failOnce;
   let growDraft,advanceDraft,finishDraft,finishRevision,finishNarration;
-  const voiceReady=new Promise(resolve=>{finishNarration=resolve;});
+  let voiceReady=new Promise(resolve=>{finishNarration=resolve;});
   const moreLines=new Promise(resolve=>{growDraft=resolve;});
   const nextParagraph=new Promise(resolve=>{advanceDraft=resolve;});
   const chapterEnd=new Promise(resolve=>{finishDraft=resolve;});
@@ -35,6 +35,18 @@ export async function emailBrowserFixture(){
       if(request.url==='https://api.openai.com/v1/images/generations'){
         images.push(await request.json());
         return Response.json({data:[{b64_json:readFileSync('web/assets/fox.webp').toString('base64')}]});
+      }
+      if(request.url.startsWith('https://api.deepseek.com/v1/tools/tts?')){
+        const [client,server]=Object.values(new WebSocketPair());server.accept();
+        server.addEventListener('message',({data})=>{
+          const event=JSON.parse(data);
+          if(event.event==='text')narrated.push(event.text);
+          if(event.event==='finish_text'){
+            server.send(new Uint8Array(48000).buffer);
+            server.send(JSON.stringify({event:'finish',code:'success'}));
+          }
+        });
+        return new FixtureResponse(null,{status:101,webSocket:client});
       }
       if(request.url.startsWith('https://api.openai.com/v1/realtime?')){
         const [client,server]=Object.values(new WebSocketPair());
@@ -99,7 +111,7 @@ export async function emailBrowserFixture(){
         }
       }
     }
-    return {url:(await mf.ready).href,narrated,voices,images,briefInputs,failVoiceOnce:text=>{failOnce=text;},finishNarration,growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
+    return {url:(await mf.ready).href,narrated,voices,images,briefInputs,failVoiceOnce:text=>{failOnce=text;},holdNarration:()=>{voiceReady=new Promise(resolve=>{finishNarration=resolve;});},finishNarration:()=>finishNarration(),growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
       advanceCooldown:()=>db.prepare("UPDATE email_send_limits SET expires=0 WHERE bucket LIKE 'cooldown:%'").run(),
       close:()=>{finishNarration();growDraft();advanceDraft();finishDraft();finishRevision();return mf.dispose();}};
   }catch(error){await mf.dispose();throw error;}

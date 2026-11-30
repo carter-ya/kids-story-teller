@@ -158,7 +158,7 @@ on('invite-adult',()=>dialog('邀请成人',input('name','照护者昵称','',24
   dialog('分享给受邀家长','<p>将此链接私下发给对方，仅可使用一次。</p><textarea readonly aria-label="家庭邀请链接">'+html(url.href)+'</textarea>',submitBtn('完成'),()=>{accepted();render();},render);
 }));
 on('revoke-adult',id=>confirmAction('撤销这位成人的访问？','该成人将退出家庭，个人服务配置也会被清除。','撤销',async()=>{
-  await api('accounts/'+id,'DELETE');await refreshAccounts();await refreshServices();render();
+  await api('accounts/'+id,'DELETE');await refreshAccounts();await refreshServices();resumeJobs();render();
 }));
 function cloudConfig(type,c,after){
   const owned=cloudServices.filter(service=>service.owner===cloudAdult&&(type!=='cover'||service.provider==='openai'));
@@ -227,7 +227,7 @@ function cloudBegin(s,type,style,take,service){
   if(input.length>(type==='voice'?4000:2000)){notify(type==='voice'?'请将本篇拆成 4000 字以内的章节。':'请将故事想法缩短至 2000 字以内。');return;}
   if(type==='voice'&&!service&&!voiceChoices().some(([id])=>id===style)){render();notify('请从当前配音服务的音色中重新选择。');return;}
   const request=take?.batch?take.batch.id+'-'+(take.chapter??0):type==='cover'?crypto.randomUUID():uid()+uid();
-  state.jobs[s.id]={request,actor:cloudAdult,type,voice:style||'',input,chapter:take?.chapter,batch:take?.batch,coverChapter:take?.coverChapter,title:take?.title??s.title,provider:c.provider,model:c.model,config:c.id,managed:c.managed||false,listener:state.kid};
+  state.jobs[s.id]={request,actor:cloudAdult,type,voice:style||'',input,chapter:take?.chapter,batch:take?.batch,coverChapter:take?.coverChapter,title:take?.title??s.title,provider:c.provider,model:c.model,endpoint:c.endpoint,config:c.id,managed:c.managed||false,listener:state.kid};
   markCloud();if(type==='write')go('edit',s.id);else refreshMedia(s);cloudPoll(s.id);
 }
 // Return the terminal snapshot, or fall back to an authenticated status read
@@ -251,9 +251,13 @@ function watchWriting(id,job,epoch){
     };
   });
 }
-function cloudPoll(id){
+function cloudPoll(id,collectFinished=false){
   const job=state.jobs[id],epoch=cloudEpoch;
-  if(!adult||!job||(job.batch&&job.actor!==cloudAdult))return;
+  if(!adult||!job)return;
+  const foreignBatch=job.batch&&job.actor!==cloudAdult;
+  // An active parent owns the queue. Once revoked, only collect the already submitted chapter.
+  const activeInitiator=foreignBatch&&(job.actor==='owner'||cloudAccounts.some(a=>a.id===job.actor&&!a.pending));
+  if(activeInitiator&&!collectFinished)return;
   const pollKey=epoch+':'+job.request;
   if(polling.has(pollKey))return;
   polling.add(pollKey);
@@ -266,6 +270,9 @@ function cloudPoll(id){
         ? await api('generation/'+job.request)
         : job.attempt ? await api('generation/'+job.request+'/retry','POST',{attempt:job.attempt})
         : await api('generation','POST',data);
+      if(activeInitiator&&['queued','running'].includes(result.status)){
+        notify('另一位家长的本章配音仍在进行。');return;
+      }
       while(['queued','running'].includes(result.status)){
         if(epoch!==cloudEpoch||state.jobs[id]!==job)return;
         showJobProgress(id,job,{...result,accepted:true});
@@ -309,7 +316,11 @@ function cloudPoll(id){
       const keepReading=result.status==='done' && job.type==='write' && page==='edit' && routeId===id && $('#job-reader')?.dataset.follow==='false';
       delete state.jobs[id];s.updated=Date.now();save();
       if(job.batch){
-        if(result.status==='done')batchNext(s,job.batch);else{s.batchNotice='批量配音在「'+job.title+'」暂停：'+(result.error||'生成失败');save();}
+        if(result.status==='done'&&!foreignBatch)batchNext(s,job.batch);
+        else{
+          s.batchNotice=result.status==='done'?'已保存原家长提交的录音。可重新选择「一键全部配音」检查剩余章节。':'批量配音在「'+job.title+'」暂停：'+(result.error||'生成失败');
+          save();
+        }
       }
       if(keepReading){
         showJobProgress(id,job,{...result,savedText:result.text,draft:'',currentChapter:''});
@@ -323,6 +334,7 @@ function cloudPoll(id){
     }catch(e){
       if(epoch!==cloudEpoch||state.jobs[id]!==job)return;
       const missingRemote=e.status===404&&job.actor&&job.actor!==cloudAdult;
+      if(missingRemote&&activeInitiator){notify('另一位家长正在提交本章配音。');return;}
       if(!cloudConflict&&(missingRemote||[400,403,409,413,422,429].includes(e.status))){
         if(job.type==='write')story(id).writeError=e.message;
         if(job.type==='cover')coverError(story(id),job.coverChapter,e.message);

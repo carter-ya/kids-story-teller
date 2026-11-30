@@ -481,7 +481,8 @@ function batchNext(s,batch){
     if(matchingTake(s,take,batch.voice,config.provider))continue;
     s.batchNotice='';
     const failed=failedVoiceFor(s,take.chapter);
-    if(cloud&&failed?.retryable!==false&&failed?.actor===cloudAdult&&failed.input===take.input&&failed.voice===batch.voice&&failed.config===config.id){
+    if(cloud&&failed&&failed.retryable!==false&&failed.actor===cloudAdult&&failed.input===take.input&&failed.voice===batch.voice&&
+      failed.config===config.id&&failed.provider===config.provider&&failed.model===config.model&&failed.endpoint===config.endpoint){
       state.jobs[s.id]={...failed,title:now.title,batch,attempt:uid()+uid()};
       save();refreshMedia(s);cloudPoll(s.id);return;
     }
@@ -494,7 +495,11 @@ function batchNext(s,batch){
 }
 on('record-all',()=>{
   const s=story(routeId);if(!storeForm())return;
-  if(state.jobs[s.id]){notify('请等待本书当前任务完成。');return;}
+  const active=state.jobs[s.id];
+  if(cloud&&active?.batch&&active.actor!==cloudAdult){
+    confirmAction('接收另一位家长的本章结果？','如果本章已结束，将保存结果并结束这批任务。其余章节可由你重新确认配音。','接收本章结果',()=>cloudPoll(s.id,true));return;
+  }
+  if(active){notify('请等待本书当前任务完成。');return;}
   withService('voice',()=>{
     const config=configsFor('voice').find(c=>c.preferred)||configsFor('voice')[0];
     const choices=voiceChoices(),chosen=$('.editor-voice [name=voice]')?.value;

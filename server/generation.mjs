@@ -80,7 +80,10 @@ export async function retryGeneration(req,env,session,id){
   requireValue(job?.actor===session.adult&&(job.kind==='voice'||job.chapter_count>0),403,'不能重试这个任务。');
   if(job.retry_token!==attempt){
     requireValue(job.status==='failed'&&job.input,409,'此任务暂不可重试。');
-    if(job.config)await serviceFor(env,session.family,job.config,session.adult);
+    if(job.config){
+      const c=await serviceFor(env,session.family,job.config,session.adult);
+      requireValue(c.provider===job.provider&&c.model===job.model&&c.endpoint===JSON.parse(job.settings).endpoint&&c.type===job.kind,409,'原任务的服务配置已改变，请重新生成。');
+    }
     const budget=await env.DB.prepare('SELECT 100000000-content_bytes-media_bytes-reserved AS free FROM families WHERE id=?').bind(session.family).first();
     const reserve=job.kind==='write'?writingReserve(job.input,job.chapter_count)-job.bytes:Math.min(32000000-job.bytes,budget.free);requireValue(reserve>=44&&reserve<=budget.free,413,'空间不足。');
     try{

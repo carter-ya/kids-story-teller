@@ -91,6 +91,22 @@ test('new titles have length limits and older long titles still allow draft edit
   draft.title='星'.repeat(49);await env.FILES.put(shelf_key,JSON.stringify(state));
   draft.text+='续写';assert.equal((await put(1))[0],200);
 });
+test('retrying a failed recording rejects a changed service before reserving quota',async()=>{
+  const {call,db,login}=setup();await login();
+  const config={type:'voice',provider:'openai',model:'',key:'fixture-value'};
+  assert.equal((await call('configs/voice','PUT',config))[0],200);
+  const job={id:'failed-service-change',kind:'voice',input:'晚安。',style:'温柔晚安',model:'',provider:'openai',config:'voice'};
+  assert.equal((await call('generation','POST',job))[0],202);
+  db.prepare("UPDATE generation SET status='failed',reserve=0 WHERE id=?").run(job.id);
+  const usage=()=>db.prepare('SELECT count(*) AS n FROM service_usage').get().n;
+  const before=usage();
+  for(const change of [{endpoint:'https://api.openai.com/v1/alternate'},{provider:'deepseek'}]){
+    assert.equal((await call('configs/voice','PUT',{...config,...change}))[0],200);
+    const [status,result]=await call('generation/'+job.id+'/retry','POST',{attempt:'retry-service-change'});
+    assert.equal(status,409);assert.match(result.error,/配置已改变/);assert.equal(usage(),before);
+    assert.equal(db.prepare('SELECT status FROM generation WHERE id=?').get(job.id).status,'failed');
+  }
+});
 test('queue redelivery only buys one story and reservation settles once',async t=>{
   const {call,env,db,login}=setup(),{family}=(await login())[1];
   const job={id:'request-test-0001',kind:'write',provider:'deepseek',model:'deepseek-flash',input:'月亮和小兔'};
