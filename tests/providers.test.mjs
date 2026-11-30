@@ -113,3 +113,23 @@ test('an explicitly unsupported streaming option falls back to a normal short st
   assert.deepEqual(requests,[true,undefined]);
   assert.equal(result.text,'小兔听见了雨声。');
 });
+
+test('slow streamed drafting and revision leave a bounded number of preview writes per chapter',async t=>{
+  let clock=1000000,calls=0;
+  t.mock.method(Date,'now',()=>clock);
+  const counts={drafting:0,revising:0};
+  const job={kind:'write',provider:'openai',input:'故事时长10分钟',model:'fixture',completed:0,result:'',
+    outline:JSON.stringify({minutes:10,chapters:[{title:'回家',scene:'走过小河'},{title:'晚安',scene:'到家'}]})};
+  const result=await writeStory(job,'fixture',async()=>{
+    const words=++calls===1?'小兔':'小兔慢慢走回家了';
+    let n=0;
+    return new Response(new ReadableStream({pull(c){
+      clock+=1000;
+      const data=++n<=115?JSON.stringify({choices:[{delta:{content:words},finish_reason:n===115?'stop':null}]}):'[DONE]';
+      c.enqueue(new TextEncoder().encode('data: '+data+'\n\n'));if(data==='[DONE]')c.close();
+    }}),{headers:{'Content-Type':'text/event-stream'}});
+  },null,async(phase,text)=>{if(text)counts[phase]++});
+  assert.equal(calls,2);
+  assert.equal(result.text,'小兔慢慢走回家了'.repeat(115));
+  for(const count of Object.values(counts))assert.ok(count>=3&&count<=15);
+});

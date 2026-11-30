@@ -7,6 +7,12 @@ import {hasStyle,narrate,writeStory} from './providers.mjs';
 const objectKey=(family,id)=>family+'/audio/'+id+'.wav';
 const select=(env,family,id)=>env.DB.prepare('SELECT g.*, f.media_bytes AS family_media FROM generation g JOIN families f ON f.id=g.family WHERE g.family=? AND g.id=?').bind(family,id).first();
 const textBytes = text => new TextEncoder().encode(text).length;
+// A completion request times out after 120 s. A gateway can reject streaming
+// and use a second request in the same phase. Leave room for both to finish.
+const writingIdleSeconds=300;
+const expireWritingSQL=`UPDATE generation SET status='failed',reserve=0,
+  write_error='写作超过 5 分钟没有更新。已保存的章节会保留，请确认后重试。',touched=unixepoch()
+  WHERE kind='write' AND status='running' AND touched<unixepoch()-?`;
 function publicJob(j) {
   const done = j.status === 'done';
   const writing=j.kind==='write';
@@ -75,7 +81,7 @@ export async function retryGeneration(req,env,session,id){
     const budget=await env.DB.prepare('SELECT 100000000-content_bytes-media_bytes-reserved AS free FROM families WHERE id=?').bind(session.family).first();
     const reserve=job.kind==='write'?writingReserve(job.input,job.chapter_count)-job.bytes:Math.min(32000000-job.bytes,budget.free);requireValue(reserve>=44&&reserve<=budget.free,413,'空间不足。');
     try{
-      const r=await env.DB.prepare("UPDATE generation SET retry_token=?,status='queued',write_error='',reserve=?,remaining_chars=CASE WHEN kind='write' OR completed=0 THEN length(input) ELSE remaining_chars END,touched=unixepoch() WHERE family=? AND id=? AND status='failed' AND EXISTS(SELECT 1 FROM families WHERE id=? AND content_bytes+media_bytes+reserved+?<=100000000)").bind(attempt,reserve,session.family,id,session.family,reserve).run();
+      const r=await env.DB.prepare("UPDATE generation SET retry_token=?,status='queued',write_error='',writing_phase='',draft_text='',reserve=?,remaining_chars=CASE WHEN kind='write' OR completed=0 THEN length(input) ELSE remaining_chars END,touched=unixepoch() WHERE family=? AND id=? AND status='failed' AND EXISTS(SELECT 1 FROM families WHERE id=? AND content_bytes+media_bytes+reserved+?<=100000000)").bind(attempt,reserve,session.family,id,session.family,reserve).run();
       requireValue(r.meta.changes,409,'任务或空间已变化。');
     }catch(e){if(String(e.message).includes('service_budget'))throw new ApiError(429,'已达到服务用量上限。');throw e;}
     job=await select(env,session.family,id);
@@ -145,14 +151,14 @@ export async function runJob(env,{family,id}){
         const capacity=step.outline ? writingReserve(job.input,count) : job.reserve+job.bytes;
         const reserve=capacity-stored;
         requireValue(reserve>=0,413,'家庭空间不足。');
-        const saved=await env.DB.prepare("UPDATE generation SET status='queued',writing_phase='',draft_text='',remaining_chars=0,story_title=?,outline=?,chapter_count=?,completed=?,result=?,bytes=?,reserve=?,touched=unixepoch() WHERE family=? AND id=? AND status='running' AND completed=? AND EXISTS(SELECT 1 FROM families WHERE id=? AND content_bytes+media_bytes+reserved+?<=100000000)").bind(title,outline,count,completed,result,stored,reserve,family,id,job.completed,family,capacity-job.reserve-job.bytes).run();
+        const saved=await env.DB.prepare("UPDATE generation SET status='queued',writing_phase='',draft_text='',remaining_chars=0,story_title=?,outline=?,chapter_count=?,completed=?,result=?,bytes=?,reserve=?,touched=unixepoch() WHERE family=? AND id=? AND status='running' AND completed=? AND retry_token=? AND EXISTS(SELECT 1 FROM families WHERE id=? AND content_bytes+media_bytes+reserved+?<=100000000)").bind(title,outline,count,completed,result,stored,reserve,family,id,job.completed,job.retry_token,family,capacity-job.reserve-job.bytes).run();
         requireValue(saved.meta.changes,413,'保存分章稿件的空间不足。');
         // Maintenance resubmits queued work if the queue is temporarily unavailable.
         await env.JOBS.send({family,id}).catch(()=>{});
         return;
       }
     }
-    await env.DB.prepare("UPDATE generation SET status='done',writing_phase='',draft_text='',input='',reserve=0,bytes=?,result=?,story_title=?,outline='',completed=CASE WHEN chapter_count>0 THEN chapter_count ELSE completed END,touched=unixepoch() WHERE family=? AND id=? AND status='running'").bind(bytes,result,title,family,id).run();
+    await env.DB.prepare("UPDATE generation SET status='done',writing_phase='',draft_text='',input='',reserve=0,bytes=?,result=?,story_title=?,outline='',completed=CASE WHEN chapter_count>0 THEN chapter_count ELSE completed END,touched=unixepoch() WHERE family=? AND id=? AND status='running' AND retry_token=? AND (kind='voice' OR completed=?)").bind(bytes,result,title,family,id,job.retry_token,job.completed).run();
     if(job.kind==='voice')await discardParts(env,family,id);
   }catch(e){
     const message=e instanceof ApiError?e.message:'生成中断。服务商可能已计费，确认后可重新生成。';
@@ -197,8 +203,12 @@ export async function generation(req,env,session,id,audio){
   const family=session.family;
   if(!audio)admin(session);
   requireValue(['GET','HEAD'].includes(req.method),405,'不支持此方法。');
-  const j=await select(env,family,id);requireValue(j,404,'找不到任务。');
+  let j=await select(env,family,id);requireValue(j,404,'找不到任务。');
   if(!audio){
+    if(j.kind==='write' && j.status==='running' && Date.now()/1000-j.touched>writingIdleSeconds){
+      await env.DB.prepare(expireWritingSQL+' AND family=? AND id=?').bind(writingIdleSeconds,family,id).run();
+      j=await select(env,family,id);requireValue(j,404,'找不到任务。');
+    }
     if(req.method==='GET' && j.kind==='write' && req.headers.get('Accept')==='text/event-stream'){
       return writingEvents(env,session,j);
     }
@@ -227,7 +237,8 @@ export async function generation(req,env,session,id,audio){
 export async function maintainJobs(env){
   const pending=await env.DB.prepare("SELECT family,id FROM generation WHERE status='queued' AND touched<unixepoch()-60 LIMIT 40").all();
   for(const job of pending.results)await env.JOBS.send(job);
-  await env.DB.prepare("UPDATE generation SET status='failed',writing_phase='',draft_text='',reserve=0,write_error='生成超时，服务商可能已计费，请确认后重试。',touched=unixepoch() WHERE status='running' AND touched<unixepoch()-1200").run();
+  await env.DB.prepare(expireWritingSQL).bind(writingIdleSeconds).run();
+  await env.DB.prepare("UPDATE generation SET status='failed',writing_phase='',draft_text='',reserve=0,write_error='生成超时，服务商可能已计费，请确认后重试。',touched=unixepoch() WHERE kind!='write' AND status='running' AND touched<unixepoch()-1200").run();
   const old=await env.DB.prepare("SELECT family,id FROM generation WHERE status IN ('done','failed','deleting') AND touched<unixepoch()-86400 ORDER BY touched LIMIT 30").all();
   for(const j of old.results){
     const row=await shelf(env,j.family),s=row.state;

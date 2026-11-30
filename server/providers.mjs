@@ -116,11 +116,15 @@ export async function writeStory(job,key,connect=fetch,beforeCall=null,onPreview
     }
     checkProviderStatus(r.status);requireValue(r.ok,502,'写作服务未完成，请检查模型和额度。');
     if(stream && r.headers.get('content-type')?.includes('text/event-stream')){
-      let lastWrite=0;
+      let lastWrite=-Infinity,writes=0,previous='';
       return readCompletionStream(r,async raw=>{
-        if(Date.now()-lastWrite<600)return;
+        // Drafting and revising share a queue invocation. Budget D1 writes
+        // across both 120 s requests, leaving room to commit the chapter.
+        if(Date.now()-lastWrite<(writes<3?600:10000))return;
         const text=job.outline?raw:storyPreview(raw);
-        if(text){await onPreview(phase,text);lastWrite=Date.now();}
+        if(text && text!==previous){
+          await onPreview(phase,text);lastWrite=Date.now();previous=text;writes++;
+        }
       });
     }
     const answer=(await r.json()).choices?.[0];
