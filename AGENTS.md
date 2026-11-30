@@ -16,6 +16,8 @@ Add a test alongside the first testable behavior. Use a test name that describes
 
 Use the chosen language’s standard formatter and naming conventions. When introducing a formatter or linter, commit its configuration where needed and document the check command so contributors can reproduce its results locally.
 
+Author interface icons as SVG drawings in `web/icons.js`. Use the same drawing in badges, pickers, and their legends. The website uses no emoji for interface artwork. Run `node --test tests/interface-icons.test.mjs` to check the shipped interface sources.
+
 ## Commits and Pull Requests
 
 Git history is unavailable in this workspace. As an initial convention, use a short imperative commit subject, such as `Add story selection`. In a pull request, explain the change and how you verified it. Link a related issue when one exists and include a screenshot for a visible interface change.
