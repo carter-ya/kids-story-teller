@@ -2,7 +2,12 @@ import {admin,json,readJson,requireValue} from './common.mjs';
 import {owner,accountList} from './accounts.mjs';
 import {shelf} from './family.mjs';
 
-const coverKey=(family,id)=>family+'/covers/'+id+'.webp';
+export const coverKey=(family,id)=>family+'/covers/'+id+'.webp';
+export function validateCover(data){
+  requireValue(data.length<=1000000,413,'封面最多 1 MB。');
+  const tag=(a,b)=>String.fromCharCode(...data.slice(a,b));
+  requireValue(data.length>=20&&tag(0,4)==='RIFF'&&tag(8,12)==='WEBP'&&['VP8 ','VP8L','VP8X'].includes(tag(12,16)),400,'无效的 WebP 图片。');
+}
 export async function coverAsset(req,env,session,id){
   const family=session.family;
   if(req.method==='POST'&&!id){
@@ -16,8 +21,7 @@ export async function coverAsset(req,env,session,id){
       parts.push(value);
     }
     const data=new Uint8Array(await new Blob(parts).arrayBuffer());
-    const tag=(a,b)=>String.fromCharCode(...data.slice(a,b));
-    requireValue(data.length>=20&&tag(0,4)==='RIFF'&&tag(8,12)==='WEBP'&&['VP8 ','VP8L','VP8X'].includes(tag(12,16)),400,'无效的 WebP 图片。');
+    validateCover(data);
     id=crypto.randomUUID();
     const r=await env.DB.prepare('INSERT INTO covers(family,id,bytes) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM families WHERE id=? AND content_bytes+media_bytes+reserved+?<=100000000)').bind(family,id,size,family,size).run();
     requireValue(r.meta.changes,413,'家庭空间不足。');
@@ -86,7 +90,7 @@ export async function collectAssets(env){
   const old=(await env.DB.prepare('SELECT * FROM covers WHERE touched<unixepoch()-86400 ORDER BY touched LIMIT 20').all()).results;
   for(const c of old){
     const row=await shelf(env,c.family),name='cover-'+c.id;
-    if(row.state?.stories.some(s=>s.cover===name||s.published?.cover===name)){
+    if(row.state?.stories.some(s=>s.cover===name||s.published?.cover===name)||Object.values(row.state?.jobs||{}).some(j=>j.type==='cover'&&j.request===c.id)){
       await env.DB.prepare('UPDATE covers SET touched=unixepoch() WHERE family=? AND id=?').bind(c.family,c.id).run();continue;
     }
     const claimed=await env.DB.prepare('DELETE FROM covers WHERE family=? AND id=? AND EXISTS(SELECT 1 FROM families WHERE id=? AND revision=?)').bind(c.family,c.id,c.family,row.revision).run();

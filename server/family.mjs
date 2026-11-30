@@ -77,12 +77,42 @@ function validateShelf(s){
     }
   }
 }
+function longChapterNames(text){
+  const names=[];
+  for(const match of (text||'').matchAll(/^第[ \t]*[0-9零〇一二两三四五六七八九十百千]+[ \t]*章[ \t　：:、·—-]([^\n]*)$/gm)){
+    const name=match[1].trim();
+    if([...name].length>24)names.push(name);
+  }
+  return names;
+}
+async function validateChangedTitles(env,previous,stories){
+  let oldStories;
+  for(const story of stories){
+    const title=story.title.trim(),invalidBook=!title||/[\r\n]/.test(title)||[...title].length>48;
+    const invalidChapters=longChapterNames(story.text);
+    if(!invalidBook&&!invalidChapters.length)continue;
+    // Older shelves accepted longer titles. Allow editing those drafts and restoring their saved versions.
+    if(!oldStories){
+      const object=previous.shelf_key&&await env.FILES.get(previous.shelf_key);
+      requireValue(!previous.shelf_key||object,503,'暂时无法读取原书架。');
+      oldStories=(object?(await object.json()).stories:[]);
+    }
+    const old=oldStories.find(s=>s.id===story.id);
+    const versions=old?[old,...old.versions]:[];
+    requireValue(!invalidBook||versions.some(v=>v?.title===story.title),400,'书名须为 1 到 48 个字符。');
+    if(invalidChapters.length){
+      const existing=new Set(versions.flatMap(v=>typeof v?.text==='string'?longChapterNames(v.text):[]));
+      requireValue(invalidChapters.every(name=>existing.has(name)),400,'章名最多 24 个字符。');
+    }
+  }
+}
 export async function saveShelf(env,family,revision,state){
   validateShelf(state);
   const payload=JSON.stringify(state),size=new TextEncoder().encode(payload).length;
   const previous=await env.DB.prepare('SELECT revision,shelf_key,media_bytes,reserved FROM families WHERE id=?').bind(family).first();
   requireValue(previous.revision===revision,409,'另一台设备已修改书架，请重新载入后再编辑。');
   requireValue(size+previous.media_bytes+previous.reserved<=100000000,413,'家庭空间不足。');
+  await validateChangedTitles(env,previous,state.stories);
   const key=family+'/shelves/'+crypto.randomUUID();
   // A delayed garbage-collection record also covers interrupted writes.
   await env.DB.prepare('INSERT INTO chores VALUES(?,?,unixepoch()+86400)').bind(key,family).run();

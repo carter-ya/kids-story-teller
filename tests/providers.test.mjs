@@ -37,6 +37,14 @@ for(const provider of ['openai','deepseek']){
     await assert.rejects(narrate(job,'sample-value',connection(provider,[],true)));
   });
 }
+test('each additional Realtime voice is sent by name and unavailable for DeepSeek',async()=>{
+  for(const style of ['alloy','ash','ballad','coral','echo','sage','shimmer','verse']){
+    const events=[],job={style,input:'晚安。',reserve:10000};
+    await narrate({...job,provider:'openai'},'sample-value',connection('openai',events,false));
+    assert.equal(events[0].session.audio.output.voice,style);
+    await assert.rejects(narrate({...job,provider:'deepseek'},'sample-value',()=>assert.fail('Unexpected request')),/不支持这个声音/);
+  }
+});
 test('segmentation preserves every character and punctuation',()=>{
   const text='月亮。\n小狐狸轻轻说：“晚安！”'+ '光'.repeat(400);
   assert.equal(sections(text,20).join(''),text);assert.ok(sections(text,20).every(x=>x.length<=20));

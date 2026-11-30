@@ -2,7 +2,8 @@ import {writingReserve} from './story-writing.mjs';
 import {serviceFor,keyForConfig} from './configs.mjs';
 import {admin,ApiError,hash,json,readJson,requireValue,validProvider} from './common.mjs';
 import {getSecret,publishedIds,shelf} from './family.mjs';
-import {hasStyle,narrate,writeStory} from './providers.mjs';
+import {coverKey,validateCover} from './assets.mjs';
+import {generateCover,hasStyle,narrate,writeStory} from './providers.mjs';
 
 const objectKey=(family,id)=>family+'/audio/'+id+'.wav';
 const select=(env,family,id)=>env.DB.prepare('SELECT g.*, f.media_bytes AS family_media FROM generation g JOIN families f ON f.id=g.family WHERE g.family=? AND g.id=?').bind(family,id).first();
@@ -24,7 +25,8 @@ function publicJob(j) {
     currentChapter:outline?.chapters[j.completed]?.title,
     savedText:outline ? j.result : undefined,
     draft:writing && !done ? j.draft_text : undefined,
-    title:(done || outline) && j.story_title || undefined,text:j.kind!=='voice'&&done?j.result:undefined,
+    title:(done || outline) && j.story_title || undefined,text:['write','rewrite'].includes(j.kind)&&done?j.result:undefined,
+    cover:j.kind==='cover'&&done?j.result:undefined,
     error:j.status==='failed'?(j.write_error || j.result):undefined};
 }
 export async function submit(req,env,session){
@@ -32,8 +34,9 @@ export async function submit(req,env,session){
   const {id,kind,provider,model='',style='',input,config='',listener=''}=await readJson(req);
   requireValue(typeof id==='string'&&/^[a-zA-Z0-9-]{12,64}$/.test(id),400,'无效的请求编号。');
   validProvider(provider);
-  requireValue(['write','rewrite','voice'].includes(kind)&&typeof input==='string'&&input.trim()&&input.length<=(kind==='voice'?4000:2000),400,'写作想法最多 2000 字，单篇配音最多 4000 字。');
-  requireValue(typeof model==='string'&&typeof style==='string'&&(kind==='voice'?hasStyle(style)&&model==='':/^[\w.:-]{1,100}$/.test(model)&&style===''),400,'请选择有效的模型或声音。');
+  requireValue(['write','rewrite','voice','cover'].includes(kind)&&typeof input==='string'&&input.trim()&&input.length<=(kind==='voice'?4000:2000),400,'写作想法和封面描述最多 2000 字，单篇配音最多 4000 字。');
+  requireValue(typeof model==='string'&&typeof style==='string'&&(kind==='voice'?hasStyle(style,provider)&&model==='':/^[\w.:-]{1,100}$/.test(model)&&style===''),400,'请选择有效的模型或声音。');
+  if(kind==='cover')requireValue(provider==='openai'&&config&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id),400,'请使用 OpenAI 绘图配置。');
   const actor=session.adult;
   const fingerprint=await hash(JSON.stringify(config||listener?[kind,provider,model,style,input,config,listener]:[kind,provider,model,style,input]));
   let job=await select(env,session.family,id);
@@ -41,17 +44,17 @@ export async function submit(req,env,session){
     let endpoint='';
     if(config){
       const c=await serviceFor(env,session.family,config,actor);
-      requireValue(c.provider===provider&&c.model===model&&c.type===(kind==='voice'?'voice':'write'),409,'模型配置已改变。');
+      requireValue(c.provider===provider&&c.model===model&&c.type===(kind==='rewrite'?'write':kind),409,'模型配置已改变。');
       endpoint=c.endpoint;
     }else{
       requireValue(actor==='owner',403,'请选择自己拥有或获授权的配置。');
       await getSecret(env,session.family,provider);
     }
-    const prefs=listener&&kind!=='voice'?(await shelf(env,session.family)).state?.prefs?.[listener]:null;
+    const prefs=listener&&['write','rewrite'].includes(kind)?(await shelf(env,session.family)).state?.prefs?.[listener]:null;
     const settings=JSON.stringify({endpoint,age:String(prefs?.age||'').slice(0,24),avoid:String(prefs?.avoid||'').slice(0,160)});
     const budget=await env.DB.prepare('SELECT 100000000-content_bytes-media_bytes-reserved AS free FROM families WHERE id=?').bind(session.family).first();
     // Limit one recording to 32 MB to bound memory on a Workers isolate.
-    const reserve=kind==='write'?writingReserve(input):kind==='rewrite'?64000:Math.min(budget.free,32000000);
+    const reserve=kind==='write'?writingReserve(input):kind==='rewrite'?64000:kind==='cover'?1000000:Math.min(budget.free,32000000);
     requireValue(reserve>=64000&&reserve<=budget.free,413,'家庭空间不足。');
     try{await env.DB.prepare('INSERT INTO generation(family,id,fingerprint,kind,provider,model,style,input,reserve,actor,config,settings) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM families WHERE id=? AND 100000000-content_bytes-media_bytes-reserved>=?) ON CONFLICT(family,id) DO NOTHING').bind(session.family,id,fingerprint,kind,provider,model,style,input,reserve,actor,config,settings,session.family,reserve).run();}catch(e){
       if(String(e.message).includes('service_budget')||String(e.cause?.message).includes('service_budget'))throw new ApiError(429,'本服务已达到用量限制，请查看每日次数、单篇及每月字数。');
@@ -98,10 +101,21 @@ export async function runJob(env,{family,id}){
     let key;
     if(job.config){
       const c=await serviceFor(env,family,job.config,job.actor);
-      requireValue(c.endpoint===job.endpoint&&c.provider===job.provider&&c.model===job.model,409,'排队期间配置已更改，请重新确认。');
+      requireValue(c.endpoint===job.endpoint&&c.provider===job.provider&&c.model===job.model&&c.type===(job.kind==='rewrite'?'write':job.kind),409,'排队期间配置已更改，请重新确认。');
       key=await keyForConfig(env,family,c);
     }else key=await getSecret(env,family,job.provider);
     let bytes=0,result='',title='';
+    if(job.kind==='cover'){
+      const data=await generateCover(job,key);
+      validateCover(data);
+      const path=coverKey(family,id);
+      await env.FILES.put(path,data);
+      // Transfer the reservation to cover storage exactly once in one D1 transaction.
+      const insert=env.DB.prepare("INSERT INTO covers(family,id,bytes) SELECT family,id,? FROM generation WHERE family=? AND id=? AND status='running'").bind(data.length,family,id);
+      const finish=env.DB.prepare("UPDATE generation SET status='done',input='',result=?,reserve=0,touched=unixepoch() WHERE family=? AND id=? AND status='running'").bind('cover-'+id,family,id);
+      await env.DB.batch([insert,finish]);
+      return;
+    }
     if(job.kind==='voice'){
       const checkpoints={
         async load(i){
@@ -239,13 +253,16 @@ export async function maintainJobs(env){
   for(const job of pending.results)await env.JOBS.send(job);
   await env.DB.prepare(expireWritingSQL).bind(writingIdleSeconds).run();
   await env.DB.prepare("UPDATE generation SET status='failed',writing_phase='',draft_text='',reserve=0,write_error='生成超时，服务商可能已计费，请确认后重试。',touched=unixepoch() WHERE kind!='write' AND status='running' AND touched<unixepoch()-1200").run();
-  const old=await env.DB.prepare("SELECT family,id FROM generation WHERE status IN ('done','failed','deleting') AND touched<unixepoch()-86400 ORDER BY touched LIMIT 30").all();
+  const old=await env.DB.prepare("SELECT family,id,kind FROM generation WHERE status IN ('done','failed','deleting') AND touched<unixepoch()-86400 ORDER BY touched LIMIT 30").all();
   for(const j of old.results){
     const row=await shelf(env,j.family),s=row.state;
     const linked=s&&(Object.values(s.jobs||{}).some(job=>job.request===j.id)||s.stories.some(st=>st.failedVoice?.request===j.id||Object.values(st.failedChapters||{}).some(job=>job.request===j.id)||st.failedWrite?.request===j.id||st.recordings.some(r=>r.id===j.id)));
     if(linked){await env.DB.prepare('UPDATE generation SET touched=unixepoch() WHERE family=? AND id=?').bind(j.family,j.id).run();continue;}
     const claimed=await env.DB.prepare("UPDATE generation SET status='deleting' WHERE family=? AND id=? AND EXISTS(SELECT 1 FROM families WHERE id=? AND revision=?)").bind(j.family,j.id,j.family,row.revision).run();
     if(!claimed.meta.changes)continue;
+    if(j.kind==='cover' && !await env.DB.prepare('SELECT 1 FROM covers WHERE family=? AND id=?').bind(j.family,j.id).first()){
+      await env.FILES.delete(coverKey(j.family,j.id));
+    }
     await discardParts(env,j.family,j.id);
     await env.FILES.delete(objectKey(j.family,j.id));
     await env.DB.prepare("DELETE FROM generation WHERE family=? AND id=? AND status='deleting'").bind(j.family,j.id).run();

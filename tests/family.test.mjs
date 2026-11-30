@@ -78,6 +78,18 @@ test('household sessions, encrypted credentials, quotas and child access',async(
   assert.equal((await call('credentials/openai'))[1].configured,false);
   assert.equal((await call('library'))[1].state,null);
 });
+test('new titles have length limits and older long titles still allow draft edits',async()=>{
+  const {call,env,db,login}=setup(),{family}=(await login())[1];
+  const draft={id:'book',title:'星'.repeat(48),text:'第1章 '+'月'.repeat(24)+'\n正文',versions:[],recordings:[]};
+  const state={people:[{id:'kid',kind:'孩子',name:'小兔'}],stories:[draft],configs:[]};
+  const put=revision=>call('library','PUT',{revision,state});
+  assert.equal((await put(0))[0],200);
+  draft.title+='星';assert.equal((await put(1))[0],400);
+  draft.title='小兔';draft.text='第1章 '+'月'.repeat(25)+'\n正文';assert.equal((await put(1))[0],400);
+  const {shelf_key}=db.prepare('SELECT shelf_key FROM families WHERE id=?').get(family);
+  draft.title='星'.repeat(49);await env.FILES.put(shelf_key,JSON.stringify(state));
+  draft.text+='续写';assert.equal((await put(1))[0],200);
+});
 test('queue redelivery only buys one story and reservation settles once',async t=>{
   const {call,env,db,login}=setup(),{family}=(await login())[1];
   const job={id:'request-test-0001',kind:'write',provider:'deepseek',model:'deepseek-flash',input:'月亮和小兔'};
@@ -93,6 +105,38 @@ test('queue redelivery only buys one story and reservation settles once',async t
   assert.equal(upstream.mock.callCount(),1);assert.equal((await call('generation/'+job.id))[1].text,'晚安，小兔。');
   assert.deepEqual({...db.prepare('SELECT reserved,media_bytes FROM families').get()},{reserved:0,media_bytes:Buffer.byteLength('月亮摇篮晚安，小兔。')});
   await call('session/logout','POST');await login('other@example.test');assert.equal((await call('generation/'+job.id))[0],404);
+});
+test('cover jobs reuse a queued request, account for the image once and release space on failure',async t=>{
+  const {call,env,db,login}=setup(),{family}=(await login())[1];
+  const config={type:'cover',provider:'openai',model:'gpt-image-2',key:'image-fixture'};
+  assert.equal((await call('configs/illustrator','PUT',{...config,provider:'deepseek'}))[0],400);
+  assert.equal((await call('configs/illustrator','PUT',config))[0],200);
+  const job={id:crypto.randomUUID(),kind:'cover',provider:'openai',model:config.model,config:'illustrator',input:'月亮与小兔'};
+  const submit=job=>call('generation','POST',job);
+  for(let i=0;i<2;i++)assert.equal((await submit(job))[0],202);
+  const budget=()=>({...db.prepare('SELECT reserved,media_bytes FROM families').get()});
+  assert.deepEqual(budget(),{reserved:1000000,media_bytes:0});
+  const image=readFileSync(new URL('../web/assets/fox.webp',import.meta.url));
+  const provider=t.mock.method(globalThis,'fetch',async(url,req)=>{
+    assert.equal(url,'https://api.openai.com/v1/images/generations');
+    assert.equal(req.headers.Authorization,'Bearer image-fixture');
+    return Response.json({data:[{b64_json:image.toString('base64')}]});
+  });
+  const run=id=>runJob(env,{family,id});
+  await Promise.all([run(job.id),run(job.id)]);
+  const result=(await submit(job))[1];
+  assert.equal(result.status,'done');assert.equal(result.cover,'cover-'+job.id);
+  assert.equal(provider.mock.callCount(),1);
+  assert.deepEqual(budget(),{reserved:0,media_bytes:image.length});
+  const next={...job,id:crypto.randomUUID()};
+  assert.equal((await submit(next))[0],202);
+  provider.mock.mockImplementation(async()=>Response.json({data:[{b64_json:'AAAA'}]}));
+  await run(next.id);
+  const failed=(await call('generation/'+next.id))[1];
+  assert.equal(failed.status,'failed');assert.match(failed.error,/WebP/);
+  assert.deepEqual(budget(),{reserved:0,media_bytes:image.length});
+  assert.deepEqual(db.prepare('SELECT id FROM covers').all().map(row=>row.id),[job.id]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM service_usage').get().n,2);
 });
 test('private audio enforces publication, withdrawal and byte ranges',async()=>{
   const {call,env,db,login}=setup(),{family}=(await login())[1];
