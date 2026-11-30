@@ -74,3 +74,13 @@ const icon = (() => {
   }
   return renderIcon;
 })();
+
+const studioSymbols={
+  '男声':'👨','女声':'👩','中性声':'🎙️','童声·男':'👦','童声·女':'👧','设备音色':'🎧',
+  '绘图中':'🖌️','绘图失败':'⚠️','已生成章封':'🎨','已上传章封':'📸','自选章封':'🌼','独立章封':'🖼️','沿用书封':'📖',
+  '配音中':'🎙️','配音中断':'🩹','已有配音':'🎵','配音待更新':'🔄','未配音':'🔇','已上架':'📚','未上架':'🧺','草稿':'✏️','已归档':'🗃️'
+};
+function studioBadge(label,tone=''){
+  if(!Object.hasOwn(studioSymbols,label))return '';
+  return '<span class="chapter-badge '+tone+'" title="'+label+'"><span aria-hidden="true">'+studioSymbols[label]+'</span><span class="sr-only">'+label+'</span></span>';
+}

@@ -1,8 +1,8 @@
 function voiceChoices(){
-  const presets=[['温柔晚安','温柔晚安','moon','语速略慢，句尾轻柔收声。'],['轻快晨读','轻快晨读','sun','语速较快，语调明亮。']];
+  const presets=[['温柔晚安','温柔晚安','moon','语速略慢，句尾轻柔收声。','设备音色'],['轻快晨读','轻快晨读','sun','语速较快，语调明亮。','设备音色']];
   if(!cloud)return presets;
   const configs=configsFor('voice'),provider=(configs.find(c=>c.preferred)||configs[0])?.provider||'openai';
-  return cloudVoices[provider]?.map(({id,name,description},i)=>[id,name[0].toUpperCase()+name.slice(1),i<2?presets[i][2]:'music',description])||presets;
+  return cloudVoices[provider]?.map(({id,name,description,category},i)=>[id,name[0].toUpperCase()+name.slice(1),i<2?presets[i][2]:'music',description,category])||presets;
 }
 const bookTitleLimit=48,chapterTitleLimit=24;
 function checkTitle(value,limit){
@@ -26,11 +26,12 @@ function jobLabel(j){if(j.type==='cover')return '正在绘制故事封面';retur
 // Keep transient previews out of the synced family shelf.
 const readingProgress=new WeakMap();
 function progressLabel(job,view){
-  if(!cloud)return jobLabel(job);
+  const batch=job.batch?'全书配音 '+(job.batch.total-job.batch.pending.length)+' / '+job.batch.total+' · ':'';
+  if(!cloud)return batch+jobLabel(job);
   if(view?.reconnecting)return '正在重新连接，稍后更新进度';
   if(!view)return job.type==='voice'?'正在提交配音任务':job.type==='cover'?'正在提交绘图任务':'正在同步稿件和任务状态…';
   if(job.type==='cover')return view.status==='queued'?'封面正在排队':'正在绘制故事封面';
-  if(job.type==='voice')return view.status==='queued'?'配音排队中':'正在配音'+(view.completed?' · 已完成 '+view.completed+' 段':'');
+  if(job.type==='voice')return batch+(view.status==='queued'?'配音排队中':'正在配音'+(view.completed?' · 已完成 '+view.completed+' 段':''));
   if(view.status==='done')return '全文已保存';
   const count=view.chapters?'已保存 '+view.completed+' / '+view.chapters+' 章 · ':'';
   if(view.status==='queued')return count+(view.chapters?'下一章正在排队':'稿件已保存，正在排队');
@@ -125,22 +126,24 @@ function schedule(id){
   const job=state.jobs[id];if(!job)return;
   jobTimers.set(id,setTimeout(()=>{
     jobTimers.delete(id);const s=story(id),j=state.jobs[id];if(!s||!j)return;
+    let recorded=false;
     if(j.type==='write'){
       const text=buildText(s);
       if(used()+bytes(text)<=limitBytes){s.title='小狐狸的羽毛来信';s.text=text;}else notify('家庭空间已满，想法已保留。');
     }else if(used()+j.reserve+bytes(j.input??s.text)+1024<=limitBytes){
-      advanceTour(3,4,id);
+      recorded=true;advanceTour(3,4,id);
       s.recordings.unshift({id:uid(),chapter:j.chapter,title:j.title??s.title,text:j.input??s.text,voice:j.voice,duration:Math.max(5,Math.ceil([...(j.input??s.text)].length/(j.voice==='轻快晨读'?5:4))),bytes:j.reserve});
     }else notify('家庭空间不足，稿件已保留。');
     s.updated=Date.now();state.usage.push({at:Date.now(),type:j.type,config:j.config,chars:j.chars??s.text.length});delete state.jobs[id];save();
+    if(j.batch){if(recorded)batchNext(s,j.batch);else{s.batchNotice='批量配音已暂停，家庭空间不足。';save();}}
     if(page==='edit'&&routeId===id&&j.type!=='write')refreshMedia(s);else if(page==='edit'&&routeId===id||page==='create')render();
   },Math.max(0,job.due-Date.now())));
 }
 function resumeJobs(){Object.keys(state.jobs).forEach(schedule)}
-function beginJob(s,type,voice,take){
+function beginJob(s,type,voice,take,service){
   if(state.jobs[s.id])return;
-  if(cloud)return cloudBegin(s,type,voice,take);
-  const config=configsFor(type).find(c=>c.preferred)||configsFor(type)[0];
+  if(cloud)return cloudBegin(s,type,voice,take,service);
+  const config=service||configsFor(type).find(c=>c.preferred)||configsFor(type)[0];
   const queued=Object.values(state.jobs).filter(j=>j.config===config?.id);
   const today=new Date();today.setHours(0,0,0,0);const month=new Date(today);month.setDate(1);
   const recent=state.usage.filter(x=>x.config===config?.id);
@@ -250,16 +253,24 @@ function chapterBadges(s,ch,index){
   const takes=s.recordings.filter(r=>r.chapter===index);
   const current=takes.some(r=>r.text===ch.text.trim());
   const onShelf=!s.archived&&takes.some(r=>publishedIds(s).includes(r.id));
-  const badge=(label,tone)=>'<span class="chapter-badge '+tone+'">'+label+'</span>';
   const drawing=job?.type==='cover'&&job.coverChapter===ch.key;
   const recording=job?.type==='voice'&&job.chapter===index;
   const labels={generated:'已生成章封',uploaded:'已上传章封',theme:'自选章封'};
-  return badge(drawing?'绘图中':s.chapterCoverErrors?.[ch.key]?'绘图失败':art?labels[art.source]||'独立章封':'沿用书封',drawing?'pending':art?'art':'')+
-    badge(recording?'配音中':s.failedChapters?.[index]?'配音中断':current?'已有配音':takes.length?'配音待更新':'未配音',recording?'pending':current?'audio':'')+
-    badge(onShelf?'已上架':'未上架',onShelf?'published':'');
+  return studioBadge(drawing?'绘图中':s.chapterCoverErrors?.[ch.key]?'绘图失败':art?labels[art.source]||'独立章封':'沿用书封',drawing?'pending':art?'art':'')+
+    studioBadge(recording?'配音中':s.failedChapters?.[index]?'配音中断':current?'已有配音':takes.length?'配音待更新':'未配音',recording?'pending':current?'audio':'')+
+    studioBadge(onShelf?'已上架':'未上架',onShelf?'published':'');
 }
-function matchingTake(s,take,voice){
-  const configs=configsFor('voice'),provider=(configs.find(c=>c.preferred)||configs[0])?.provider;
+on('badge-legend',()=>{
+  const groups=[
+    ['封面',['沿用书封','已生成章封','已上传章封','自选章封','独立章封','绘图中','绘图失败']],
+    ['配音',['未配音','配音中','已有配音','配音待更新','配音中断']],
+    ['书架',['已上架','未上架','草稿','已归档']]
+  ];
+  const rows=groups.map(([group,labels])=>'<h3>'+group+'</h3><ul>'+labels.map(label=>'<li><span aria-hidden="true">'+studioSymbols[label]+'</span>'+label+'</li>').join('')+'</ul>').join('');
+  dialog('状态图例','<div class="badge-legend">'+rows+'</div>',submitBtn('完成'),accepted);
+});
+function matchingTake(s,take,voice,selectedProvider){
+  const configs=configsFor('voice'),provider=selectedProvider||(configs.find(c=>c.preferred)||configs[0])?.provider;
   return s.recordings.find(r=>r.chapter===take.chapter&&r.text===take.input&&r.voice===voice&&(!cloud||r.provider===provider));
 }
 function updateRecordButton(s){
@@ -278,15 +289,15 @@ function mediaPanel(s,selected){
   const error=ch?s.chapterCoverErrors?.[ch.key]:null;
   return '<h2>'+(ch?'本章配音':'故事配音')+'</h2>'+pick('voice','声音',voiceChoices(),selected||sessionStorage.getItem('voice-'+s.id)||state.prefs[state.kid]?.voice)+
     '<div class="actions">'+act('short-preview','试听一句')+act('record',ch?'生成本章朗读':'生成朗读','primary')+'</div>'+
-    '<small data-record-info></small><p class="media-progress" data-media-progress role="status">'+(job?html(job.title||s.title)+' · '+html(progressLabel(job,readingProgress.get(job))):'')+'</p>'+
+    '<small data-record-info></small><p class="media-progress" data-media-progress role="status">'+(job?html(job.title||s.title)+' · '+html(progressLabel(job,readingProgress.get(job))):html(s.batchNotice||''))+'</p>'+
     (failed?'<p>'+html(failed.error||'上次朗读生成中断。')+'</p>'+(cloud&&failed.retryable!==false&&failed.actor===cloudAdult&&!job?act('retry-voice','继续生成剩余片段'):''):'')+
     recordingRows(s,s.recordings.filter(r=>r.chapter===ch?.index))+
     (ch?'<div class="chapter-art"><img src="'+html(cover(chapterArt(s,ch)))+'" alt="本章封面"><div><h3>章节封面</h3>'+act('cover-options','更换封面','light','chapter')+'</div></div>':'')+
     (error?'<p role="status">'+html(error)+'</p>':'');
 }
-function refreshMedia(s){
+function refreshMedia(s,voice){
   if(page!=='edit'||routeId!==s.id||!$('.editor-voice'))return;
-  const selected=$('.editor-voice [name=voice]')?.value;
+  const selected=voice||$('.editor-voice [name=voice]')?.value;
   $('.editor-voice').innerHTML=mediaPanel(s,selected);
   $('.book-heading img').src=cover(s.cover);
   const error=$('[data-book-cover-error]');error.textContent=s.coverError||'';error.hidden=!s.coverError;
@@ -305,12 +316,12 @@ function editor(){
   const chapters=manuscriptChapters(s.text);
   const index=Math.min(Number(sessionStorage.getItem('chapter-'+s.id))||0,chapters.length-1);
   editingChapter=chapters[index]?{...chapters[index],index}:null;
-  const contents=chapters.length?`<nav class="chapter-nav" aria-label="章节目录"><h2>章节目录</h2>
+  const contents=chapters.length?`<nav class="chapter-nav" aria-label="章节目录"><div class="chapter-nav-title"><h2>章节目录</h2><button type="button" data-act="badge-legend" aria-label="查看状态图例" title="查看状态图例">${icon('help',16)}</button></div>
     <div class="chapter-list">${chapters.map((ch,i)=>`<button type="button" data-act="select-chapter" data-id="${i}" ${i===index?'aria-current="true"':''}><span class="chapter-name">${html(ch.title)}</span><span class="chapter-badges" data-chapter-badges="${i}">${chapterBadges(s,ch,i)}</span></button>`).join('')}</div></nav>`:'';
   const earlier=s.recordings.filter(r=>r.chapter!==editingChapter?.index && !chapters[r.chapter]);
   return `<div class="wrap section-page editing-desk"><div data-studio-guide>${state.tourV2?.story===s.id?coach(3)+coach(4):''}</div>${act('create','我的稿架','light')}
-  <header class="book-heading"><button type="button" class="book-art" data-act="cover-options" data-id="book" title="更换书封" aria-label="更换书封"><img src="${html(cover(s.cover))}" alt="故事封面"></button><div class="book-identity"><span class="book-state">${s.archived?'已归档':s.published?'已上架':'草稿'}</span><div class="title-line"><h1 data-book-title>${html(s.title)}</h1>${titlePen('rename-book','修改书名')}</div></div>
-  <details class="work-menu"><summary>作品管理</summary><div>${act('sequel','写下一集')}${act('export','导出文本')}${act('archive',s.archived?'移出归档':'归档')}${s.published?act('unpublish','撤回发布'):''}${act('delete-story','删除作品','danger')}</div></details></header>
+  <header class="book-heading"><button type="button" class="book-art" data-act="cover-options" data-id="book" title="更换书封" aria-label="更换书封"><img src="${html(cover(s.cover))}" alt="故事封面"></button><div class="book-identity">${studioBadge(s.archived?'已归档':s.published?'已上架':'草稿','book-state')}<div class="title-line"><h1 data-book-title>${html(s.title)}</h1>${titlePen('rename-book','修改书名')}</div></div>
+  <details class="work-menu"><summary>作品管理</summary><div>${act('record-all','一键全部配音')}${act('publish-all','一键上架')}${act('sequel','写下一集')}${act('export','导出文本')}${act('archive',s.archived?'移出归档':'归档')}${s.published?act('unpublish','撤回发布'):''}${act('delete-story','删除作品','danger')}</div></details></header>
   <p role="status" data-book-cover-error ${s.coverError?'':'hidden'}>${html(s.coverError||'')}</p>
   <div class="editor-columns">${contents}<div class="card editor-manuscript"><form id="edit-form">${editingChapter?`<div class="title-line"><h2>${html(editingChapter.title)}</h2>${editingChapter.number?titlePen('rename-chapter','修改章名'):''}</div>`:''}
   ${area('text','正文',editingChapter?.text??s.text,16)}<small class="word-count" data-word-count title="汉字逐字计，英文单词和数字串各计一字">${manuscriptWords(editingChapter?.text??s.text)} 字</small>
@@ -346,6 +357,7 @@ function storeForm(){
     editingChapter.end+=text.length-s.text.length;
     editingChapter.text=body;
   }
+  if(text!==s.text)delete s.batchNotice;
   Object.assign(s,{text,series,updated:Date.now()});save();return true;
 }
 function snapshot(s,next=s){
@@ -453,29 +465,103 @@ async function sayPreview(text,style){
 }
 
 on('audition',rid=>{const r=story(routeId).recordings.find(x=>x.id===rid);if(r.cloud)return playTake(r,chapterArt(story(routeId),editingChapter));sayPreview(r.text,r.voice);dialog('试听朗读','<p>'+html(r.title)+' · '+html(r.voice)+'</p>',submitBtn('结束试听'),()=>{stopPlayback();accepted()},stopPlayback)});
+function bookTakes(s){
+  const chapters=manuscriptChapters(s.text);
+  return chapters.length?chapters.map((ch,chapter)=>({chapter,key:ch.key,title:ch.title,input:ch.text.trim()})):[{title:s.title,input:s.text.trim()}];
+}
+function batchNext(s,batch){
+  if(state.jobs[s.id])return;
+  const config=configsFor('voice').find(c=>c.id===batch.config);
+  const current=bookTakes(s);
+  while(batch.pending.length){
+    const take=batch.pending.shift(),now=current[take.chapter??0];
+    if(!config||config.provider!==batch.provider||config.model!==batch.model||config.endpoint!==batch.endpoint||!now||now.key!==take.key||now.input!==take.input){
+      s.batchNotice='批量配音已暂停，稿件或服务已更改。可重新选择「一键全部配音」。';break;
+    }
+    if(matchingTake(s,take,batch.voice,config.provider))continue;
+    s.batchNotice='';
+    const failed=failedVoiceFor(s,take.chapter);
+    if(cloud&&failed?.retryable!==false&&failed?.actor===cloudAdult&&failed.input===take.input&&failed.voice===batch.voice&&failed.config===config.id){
+      state.jobs[s.id]={...failed,title:now.title,batch,attempt:uid()+uid()};
+      save();refreshMedia(s);cloudPoll(s.id);return;
+    }
+    beginJob(s,'voice',batch.voice,{...take,title:now.title,batch},config);
+    if(!state.jobs[s.id])s.batchNotice='批量配音已暂停，请检查剩余空间及服务用量后继续。';
+    save();return;
+  }
+  if(!s.batchNotice)s.batchNotice=current.every(t=>matchingTake(s,t,batch.voice,batch.provider))?'全书配音已完成。':'部分章节已修改，可重新选择「一键全部配音」补齐录音。';
+  save();refreshMedia(s);
+}
+on('record-all',()=>{
+  const s=story(routeId);if(!storeForm())return;
+  if(state.jobs[s.id]){notify('请等待本书当前任务完成。');return;}
+  withService('voice',()=>{
+    const config=configsFor('voice').find(c=>c.preferred)||configsFor('voice')[0];
+    const choices=voiceChoices(),chosen=$('.editor-voice [name=voice]')?.value;
+    const takes=bookTakes(s);
+    const pending=voice=>takes.filter(t=>!matchingTake(s,t,voice,config.provider));
+    dialog('全书配音',pick('batchVoice','全书朗读声音',choices,chosen)+'<p data-batch-estimate></p>',submitBtn('开始全部配音'),d=>{
+      const voice=d.get('batchVoice'),list=pending(voice);
+      const invalid=list.find(t=>!t.input||(cloud&&t.input.length>4000));
+      if(invalid)throw Error('请先调整「'+invalid.title+'」的正文，每章需有内容，云端配音每章最多 4000 字符。');
+      accepted();sessionStorage.setItem('voice-'+s.id,voice);refreshMedia(s,voice);
+      if(!list.length){notify('所有章节已有该声音的最新录音。');return;}
+      s.batchNotice='';
+      batchNext(s,{id:uid()+uid(),config:config.id,provider:config.provider,model:config.model,endpoint:config.endpoint,voice,total:list.length,pending:list});
+    });
+    const field=$('#dialog [name=batchVoice]');
+    const estimate=()=>{
+      const list=pending(field.value);
+      $('[data-batch-estimate]').textContent='共 '+takes.length+' 章，复用 '+(takes.length-list.length)+' 章，待配音 '+list.length+' 章（'+list.reduce((n,t)=>n+manuscriptWords(t.input),0)+' 字）。'+(cloud?'待生成部分按服务商用量计费。':'使用本地设备预演。');
+    };
+    field.addEventListener('change',estimate);estimate();
+  });
+});
+function audienceChoices(s){
+  return children().map(k=>`<label><input type="checkbox" name="kids" value="${html(k.id)}" ${(s.published?.kids||[state.kid]).includes(k.id)?'checked':''}>${html(k.name)}</label>`).join('');
+}
+function publishSelection(s,records,tracks,kids){
+  if(!kids.length)throw Error('至少选择一位听众。');
+  const chapters=manuscriptChapters(s.text);
+  for(const r of records){
+    const ch=chapters[r.chapter];
+    if(ch){r.title=ch.title;r.cover=s.chapterCovers?.[ch.key]?.id;}
+    else if(r.chapter===undefined)r.title=s.title;
+  }
+  s.published={rid:tracks[0],kids,cover:s.cover,title:s.title};
+  if(records[0].chapter!==undefined)s.published.tracks=tracks;
+  s.archived=false;save();accepted();
+  if(activeTour()&&state.tourV2.step===4&&state.tourV2.story===s.id){
+    advanceTour(4,5,s.id);state.kid=kids.includes(state.kid)?state.kid:kids[0];save();go('shelf');
+  }else render();
+  notify('故事已放进所选孩子的书架。');
+}
+on('publish-all',()=>{
+  const s=story(routeId);if(!storeForm())return;
+  const takes=bookTakes(s),ready=[],tracks=[],missing=[];
+  const voice=$('.editor-voice [name=voice]').value,live=publishedIds(s);
+  for(const t of takes){
+    const record=matchingTake(s,t,voice)||s.recordings.find(r=>r.chapter===t.chapter&&r.text===t.input);
+    if(record){ready.push(record);tracks.push(record.id);}
+    else{
+      missing.push(t.title);
+      const previous=s.recordings.find(r=>r.chapter===t.chapter&&live.includes(r.id));
+      if(previous)tracks.push(previous.id);
+    }
+  }
+  if(!ready.length){notify('还没有与当前正文一致的录音，请先配音。');return;}
+  const info='<p>本次上架 '+ready.length+' 章，共 '+tracks.length+' 章可播放。</p>'+
+    (missing.length?'<details><summary>'+missing.length+' 章缺少最新配音</summary><p>'+missing.map(html).join('、')+'。已上架的章节沿用原录音。</p></details>':'');
+  dialog('一键上架',info+'<div class="check-list">'+audienceChoices(s)+'</div>',submitBtn('确认上架'),d=>publishSelection(s,ready,tracks,d.getAll('kids')));
+});
 on('publish',rid=>{
   const s=story(routeId),record=s.recordings.find(r=>r.id===rid);
   const recordingIds=record.chapter===undefined?[rid]:s.recordings.filter(r=>r.id===rid||
     (publishedIds(s).includes(r.id)&&r.chapter!==undefined&&r.chapter!==record.chapter))
     .sort((a,b)=>a.chapter-b.chapter).map(r=>r.id);
-  const audience=children().map(k=>`<label><input type="checkbox" name="kids" value="${html(k.id)}" ${(s.published?.kids||[state.kid]).includes(k.id)?'checked':''}>${html(k.name)}</label>`).join('');
   const publishTitle=record.chapter===undefined?s.title:manuscriptChapters(s.text)[record.chapter]?.title||record.title;
   const summary=record.chapter===undefined?'':'<p>发布「'+html(publishTitle)+'」后，所选听众可收听本书已发布的 '+recordingIds.length+' 章。</p>';
-  dialog('放进谁的书架？',summary+'<div class="check-list">'+audience+'</div>',submitBtn('确认发布'),d=>{
-    const kids=d.getAll('kids');if(!kids.length)throw Error('至少选择一位听众。');
-    record.title=publishTitle;
-    if(record.chapter!==undefined){
-      const ch=manuscriptChapters(s.text)[record.chapter];
-      if(ch)record.cover=s.chapterCovers?.[ch.key]?.id;
-    }
-    s.published={rid:recordingIds[0],kids,cover:s.cover,title:s.title};
-    if(record.chapter!==undefined)s.published.tracks=recordingIds;
-    s.archived=false;save();accepted();
-    if(activeTour()&&state.tourV2.step===4&&state.tourV2.story===s.id){
-      advanceTour(4,5,s.id);state.kid=kids.includes(state.kid)?state.kid:kids[0];save();go('shelf');
-    }else render();
-    notify('故事已放进所选孩子的书架。');
-  });
+  dialog('放进谁的书架？',summary+'<div class="check-list">'+audienceChoices(s)+'</div>',submitBtn('确认发布'),d=>publishSelection(s,[record],recordingIds,d.getAll('kids')));
 });
 on('drop-record',id=>{const s=story(routeId);if(publishedIds(s).includes(id)){notify('请先撤回发布，再删除这版朗读。');return;}confirmAction('删除这版朗读？','稿件和其他朗读会保留。','删除',()=>{s.recordings=s.recordings.filter(r=>r.id!==id);save();render()})});
 on('archive',()=>{const s=story(routeId);s.archived=!s.archived;save();render()});

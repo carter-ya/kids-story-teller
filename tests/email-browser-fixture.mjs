@@ -5,7 +5,8 @@ import {resolve,extname,sep} from 'node:path';
 import {Miniflare,Response as FixtureResponse,WebSocketPair,convertV4MiniflareOptions} from 'miniflare';
 
 export async function emailBrowserFixture(){
-  const inbox=new Map(),narrated=[],voices=[],images=[];
+  const inbox=new Map(),narrated=[],voices=[],images=[],briefInputs=[];
+  let failOnce;
   let growDraft,advanceDraft,finishDraft,finishRevision,finishNarration;
   const voiceReady=new Promise(resolve=>{finishNarration=resolve;});
   const moreLines=new Promise(resolve=>{growDraft=resolve;});
@@ -43,6 +44,9 @@ export async function emailBrowserFixture(){
           if(event.type==='session.update'){voices.push(event.session.audio.output.voice);server.send(JSON.stringify({type:'session.updated'}));}
           if(event.type==='response.create'){
             narrated.push(event.response.input[0].content[0].text);await voiceReady;
+            if(failOnce===narrated.at(-1)){
+              failOnce=null;server.send(JSON.stringify({type:'response.done',response:{status:'incomplete'}}));return;
+            }
             server.send(JSON.stringify({type:'response.output_audio.delta',delta:Buffer.alloc(48000).toString('base64')}));
             server.send(JSON.stringify({type:'response.done',response:{status:'completed'}}));
           }
@@ -51,6 +55,10 @@ export async function emailBrowserFixture(){
       }
       if(request.url==='https://api.openai.com/v1/chat/completions'){
         const {messages,stream}=await request.json();
+        if(messages[0].content.includes('撰写一段')){
+          briefInputs.push(messages.at(-1).content);
+          return Response.json({choices:[{finish_reason:'stop',message:{content:'巡游车穿过小城，在星光车站遇见等车的小兔，沿途的灯把回家的路照亮。'}}]});
+        }
         if(stream && messages.at(-1).content.includes('现在写第 3 章')){
           if(messages.at(-1).content.includes('上一稿实际为')){
             await revisedChapter;
@@ -91,7 +99,7 @@ export async function emailBrowserFixture(){
         }
       }
     }
-    return {url:(await mf.ready).href,narrated,voices,images,finishNarration,growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
+    return {url:(await mf.ready).href,narrated,voices,images,briefInputs,failVoiceOnce:text=>{failOnce=text;},finishNarration,growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
       advanceCooldown:()=>db.prepare("UPDATE email_send_limits SET expires=0 WHERE bucket LIKE 'cooldown:%'").run(),
       close:()=>{finishNarration();growDraft();advanceDraft();finishDraft();finishRevision();return mf.dispose();}};
   }catch(error){await mf.dispose();throw error;}
