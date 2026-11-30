@@ -3,7 +3,7 @@ const deviceVoice=()=>window.speechSynthesis;
 const position=()=>!now?0:now.audio?(audio.currentTime||0):Math.min(now.duration,speechPos+(isPlaying?(Date.now()-speechClock)/1000:0));
 function remember(force=false){
   if(!signedIn || !now || now.preview || (!force && Date.now()-lastStamp<5000))return;
-  state.progress[keyFor(now)]={pos:position(),at:Date.now()};lastStamp=Date.now();listenerChange(now.id,{progress:state.progress[keyFor(now)].pos});save();
+  state.progress[keyFor(now)]={pos:position(),at:Date.now()};lastStamp=Date.now();listenerChange(now.id,{recording:now.recording,progress:state.progress[keyFor(now)].pos});save();
 }
 function stopPlayback(keepTimer=false){
   if(now)remember(true);
@@ -21,6 +21,8 @@ function ended(){
   if(now?.preview)return;
   if(now && state.prefs[state.kid]?.continuous){
     const items=listed();const idx=items.findIndex(i=>i.id===now.id);
+    const tracks=items[idx]?.tracks||[],chapter=tracks.findIndex(r=>r.recording===now.recording);
+    if(chapter>=0 && tracks[chapter+1]){openPlayer(now.id,true,tracks[chapter+1].recording);return;}
     if(idx>=0 && items[idx+1])openPlayer(items[idx+1].id,true);
   }
 }
@@ -52,13 +54,13 @@ function seek(pos){if(!now)return;pos=Math.max(0,Math.min(now.duration,pos));if(
 function loadItem(item,preview=false){
   if(now?.id===item.id && now?.recording===item.recording && now?.preview===preview)return;
   stopPlayback(true);now={...item,preview};const pos=preview?0:state.progress[keyFor(item)]?.pos||0;
-  if('mediaSession' in navigator && 'MediaMetadata' in window)navigator.mediaSession.metadata=new MediaMetadata({title:item.title,artist:'晚安邮局',artwork:[{src:new URL(item.cover,location.href).href,type:'image/webp'}]});
+  if('mediaSession' in navigator && 'MediaMetadata' in window)navigator.mediaSession.metadata=new MediaMetadata({title:item.chapterTitle||item.title,artist:'晚安邮局',artwork:[{src:new URL(item.cover,location.href).href,type:'image/webp'}]});
   if(item.audio){audio.src=item.audio;const id=item.id;audio.onloadedmetadata=()=>{if(now?.id!==id)return;now.duration=audio.duration||item.duration;audio.currentTime=Math.min(pos,now.duration-.1);syncPlayer()};}
   else speechPos=pos>=item.duration?0:pos;
 }
-function openPlayer(id,auto){
+function openPlayer(id,auto,recording){
   const item=listed().find(i=>i.id===id);if(!item)return;
-  loadItem(item,!signedIn);go('player',id);if(auto)play();
+  loadItem({...item,...item.tracks?.find(r=>r.recording===recording)},!signedIn);go('player',id);if(auto)play();
 }
 function updateMini(){
   const mini=$('#mini');
@@ -67,7 +69,7 @@ function updateMini(){
   const view=JSON.stringify([now.id,now.recording,now.title,now.cover]);
   if(mini.dataset.view!==view){
     mini.dataset.view=view;
-    mini.innerHTML='<button type="button" class="mini-story" data-act="reopen" aria-label="打开播放器：'+html(now.title)+'"><img src="'+html(now.cover)+'" alt=""><span><strong>'+html(now.title)+'</strong><small class="mini-clock"></small></span></button>'+
+    mini.innerHTML='<button type="button" class="mini-story" data-act="reopen" aria-label="打开播放器：'+html(now.title)+'"><img src="'+html(now.cover)+'" alt=""><span><strong>'+html(now.chapterTitle||now.title)+'</strong><small class="mini-clock"></small></span></button>'+
       '<button type="button" class="mini-play" data-act="toggle"><span class="show-play">'+icon('play',20)+'</span><span class="show-pause">'+icon('pause',20)+'</span></button>'+
       '<button type="button" class="mini-close" data-act="stop" aria-label="停止并关闭播放器">'+icon('close',18)+'</button>';
   }
@@ -89,7 +91,8 @@ function syncPlayer(){
   updateMini();
 }
 function playerPage(){
-  const item=listed().find(i=>i.id===routeId);
+  const book=listed().find(i=>i.id===routeId);
+  const item=book && {...book,...(book.id===now?.id && book.tracks?.find(r=>r.recording===now.recording))};
   if(!item)return '<div class="wrap">'+empty('这篇故事已离开书架','回到书架挑一篇吧。',act('back-shelf','我的书架'))+'</div>';
   loadItem(item,!signedIn);
   const bedtime=sleepLabel();
@@ -101,6 +104,7 @@ function playerPage(){
       </div>
       <div class="radio-face"><p class="radio-series">${icon('headphones',19)} ${item.recording&&item.audio?'AI 合成朗读':item.audio?'普通话故事录音':'设备中文朗读'}</p>
         <h1>${html(item.title)}</h1>
+        ${item.chapterTitle?pick('play-chapter','播放章节',item.tracks.map(r=>[r.recording,r.chapterTitle]),item.recording):''}
         <div class="sound-track"><label class="sr-only" for="seek">播放进度</label><input id="seek" type="range" min="0" max="${now.duration}" step=".1" value="${position()}"><div id="clock" class="meta"><span id="elapsed"></span><span id="duration"></span></div></div>
         <div class="transport"><button data-act="rewind" aria-label="后退 10 秒">${icon('skip-back',32)}<small>后退</small></button>
         <button id="play-button" class="play-disc" data-act="toggle" aria-label="播放"><span class="show-play">${icon('play',32)}</span><span class="show-pause">${icon('pause',32)}</span></button>
@@ -109,7 +113,7 @@ function playerPage(){
         <p id="buffering" class="hint" role="status" hidden>${icon('paw',16)} 录音载入中…</p>
       </div></section>
       <details class="transcript"><summary><span class="paper-stamp">${icon('rabbit',29)}</span>故事原文<span class="fold-arrow">${icon('chevron-down',21)}</span></summary>
-        <article class="story-letter"><h2>${html(item.title)}</h2><div class="letter-text">${html(item.text)}</div><div class="letter-end" aria-hidden="true">${icon('envelope',24)}</div></article>
+        <article class="story-letter"><h2>${html(item.chapterTitle||item.title)}</h2><div class="letter-text">${html(item.text)}</div><div class="letter-end" aria-hidden="true">${icon('envelope',24)}</div></article>
         ${item.audio?'<a class="write-link" href="'+html(item.audio)+'" download>保存这段录音</a>':''}</details>
       ${!signedIn?'<div class="listen-invite"><p>想给孩子写一篇？</p>'+act('login','写自己的故事','secondary')+'</div>':''}
   </div>`;
@@ -137,7 +141,7 @@ on('timer',()=>{
     });
 });
 on('cancel-sleep',()=>{setSleepMinutes(0);accepted()});
-document.addEventListener('change',e=>{if(e.target.id==='seek')seek(Number(e.target.value))});
+document.addEventListener('change',e=>{if(e.target.id==='seek')seek(Number(e.target.value));if(e.target.name==='play-chapter')openPlayer(routeId,true,e.target.value)});
 audio.addEventListener('ended',ended);
 for(const event of ['waiting','canplay','playing'])audio.addEventListener(event,syncPlayer);
 audio.addEventListener('timeupdate',()=>{if(now?.audio){remember();syncPlayer()}});

@@ -100,12 +100,22 @@ function render(){
   $('#app').innerHTML=pages.get(page)();
   updateMini?.();if(page==='player')syncPlayer();
 }
+function publishedIds(s){
+  return s.published?.tracks??(s.published?[s.published.rid]:[]);
+}
 function listed(){
   if(!signedIn)return SAMPLES;
-  return [...state.stories.filter(s=>s.published?.kids.includes(state.kid)&&!s.archived).map(s=>{
-    const r=s.recordings.find(r=>r.id===s.published.rid);
-    return r?{id:s.id,title:s.published.title||r.title,text:r.text,cover:cover(s.published.cover),theme:s.series||'家庭原创',duration:r.duration,recording:r.id,audio:r.cloud?'/api/audio/'+encodeURIComponent(r.id):undefined,voice:r.voice}:null;
-  }).filter(Boolean),...SAMPLES];
+  const books=state.stories.filter(s=>s.published?.kids.includes(state.kid)&&!s.archived).map(s=>{
+    const tracks=publishedIds(s).map(id=>s.recordings.find(r=>r.id===id)).filter(Boolean).map(r=>({
+      recording:r.id,chapterTitle:r.chapter===undefined?'':r.title,text:r.text,duration:r.duration,
+      audio:r.cloud?'/api/audio/'+encodeURIComponent(r.id):undefined,voice:r.voice
+    }));
+    if(!tracks.length)return null;
+    const playedAt=r=>state.progress[keyFor({id:s.id,recording:r.recording})]?.at||0;
+    const recent=tracks.reduce((a,b)=>playedAt(b)>playedAt(a)?b:a);
+    return {id:s.id,title:s.published.title||s.title,cover:cover(s.published.cover),theme:s.series||'家庭原创',tracks,...recent};
+  });
+  return [...books.filter(Boolean),...SAMPLES];
 }
 function keyFor(item){return [state.kid,item.id,item.recording||'sample'].join(':')}
 function liked(id){return (state.favorites[state.kid]||[]).includes(id)}

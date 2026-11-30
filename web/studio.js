@@ -26,9 +26,9 @@ function progressLabel(job,view){
 function readerContent(s,job,view){
   const heading=view?.currentChapter?'第 '+(view.completed+1)+' 章　'+view.currentChapter:'';
   return {
-    title:view?.title||s.title,
+    title:view?.title||job.title||s.title,
     status:progressLabel(job,view),
-    saved:view?.savedText||s.text||'',
+    saved:job.type==='voice'?(job.input??s.text):(view?.savedText??s.text),
     heading,
     draft:view?.draft||'',
     showDraft:job.type==='write' && !!(heading||view?.draft),
@@ -37,19 +37,38 @@ function readerContent(s,job,view){
 }
 function jobReader(s,job){
   const v=readerContent(s,job,readingProgress.get(job));
-  return `<div class="wrap section-page live-reader" id="job-reader">
+  if(job.type==='write')requestAnimationFrame(()=>followOutput(document.getElementById('job-reader')));
+  return `<div class="wrap section-page live-reader" id="job-reader" data-follow="${job.type==='write'}">
     <div class="actions">${act('create','回稿架','light')}</div>
     <article class="card reader-paper"><h1 data-reader-title>${html(v.title)}</h1>
     <div class="reader-tools"><p role="status" data-reader-status>${html(v.status)}</p>
     <small data-reader-leave ${v.canLeave?'':'hidden'}>可以回稿架，任务会在后台继续。</small>
-    <div class="actions"><button type="button" class="light" data-act="jump-draft" ${v.saved&&v.showDraft?'':'hidden'}>跳到正在写的章节</button><button type="button" class="primary" data-act="finish-reading" hidden>打开完整稿件</button></div></div>
+    <div class="actions"><button type="button" class="light" data-act="jump-draft" hidden>继续跟随最新内容</button><button type="button" class="primary" data-act="finish-reading" hidden>打开稿件</button></div></div>
     <div class="reader-prose" data-reader-saved>${html(v.saved)}</div>
     <section data-reader-current ${v.showDraft?'':'hidden'}><small>草稿生成中</small><h2 data-reader-heading>${html(v.heading)}</h2>
     <div class="reader-prose" data-reader-draft>${html(v.draft)}</div></section>
-    </article></div>`;
+    <div data-reader-end></div></article></div>`;
 }
-on('jump-draft',()=>$('#job-reader [data-reader-current]')?.scrollIntoView({block:'start'}));
-on('finish-reading',render);
+function followOutput(reader){
+  if(reader?.dataset.follow!=='true')return;
+  const end=reader.querySelector('[data-reader-end]');
+  if(end.getBoundingClientRect().bottom>innerHeight-24)end.scrollIntoView({block:'end'});
+  reader.dataset.scrollY=String(scrollY);
+}
+window.addEventListener('scroll',()=>{
+  const reader=$('#job-reader[data-follow=true]');
+  if(!reader)return;
+  if(scrollY+2<Number(reader.dataset.scrollY) && reader.querySelector('[data-reader-end]').getBoundingClientRect().bottom>innerHeight){
+    reader.dataset.follow='false';
+    reader.querySelector('[data-act=jump-draft]').hidden=false;
+  }
+  reader.dataset.scrollY=String(scrollY);
+},{passive:true});
+on('jump-draft',()=>{
+  const reader=$('#job-reader');
+  reader.dataset.follow='true';reader.querySelector('[data-act=jump-draft]').hidden=true;
+  followOutput(reader);
+});
 function showJobProgress(id,job,view){
   readingProgress.set(job,view);
   if(page==='create'){
@@ -68,7 +87,7 @@ function showJobProgress(id,job,view){
     else el.textContent=v[name];
   }
   $('[data-reader-current]').hidden=!v.showDraft;
-  $('[data-act=jump-draft]').hidden=!(v.saved&&v.showDraft);
+  if(job.type==='write')followOutput($('#job-reader'));
   $('[data-reader-leave]').hidden=!v.canLeave;
 }
 function schedule(id){
@@ -80,32 +99,32 @@ function schedule(id){
     if(j.type==='write'){
       const text=buildText(s);
       if(used()+bytes(text)<=limitBytes){s.title='小狐狸的羽毛来信';s.text=text;}else notify('家庭空间已满，想法已保留。');
-    }else if(used()+j.reserve+bytes(s.text)+1024<=limitBytes){
+    }else if(used()+j.reserve+bytes(j.input??s.text)+1024<=limitBytes){
       advanceTour(3,4,id);
-      s.recordings.unshift({id:uid(),title:s.title,text:s.text,voice:j.voice,duration:Math.max(5,Math.ceil([...s.text].length/(j.voice==='轻快晨读'?5:4))),bytes:j.reserve});
+      s.recordings.unshift({id:uid(),chapter:j.chapter,title:j.title??s.title,text:j.input??s.text,voice:j.voice,duration:Math.max(5,Math.ceil([...(j.input??s.text)].length/(j.voice==='轻快晨读'?5:4))),bytes:j.reserve});
     }else notify('家庭空间不足，稿件已保留。');
-    s.updated=Date.now();state.usage.push({at:Date.now(),type:j.type,config:j.config,chars:s.text.length});delete state.jobs[id];save();
+    s.updated=Date.now();state.usage.push({at:Date.now(),type:j.type,config:j.config,chars:j.chars??s.text.length});delete state.jobs[id];save();
     if(page==='edit'&&routeId===id||page==='create')render();
   },Math.max(0,job.due-Date.now())));
 }
 function resumeJobs(){Object.keys(state.jobs).forEach(schedule)}
-function beginJob(s,type,voice){
+function beginJob(s,type,voice,take){
   if(state.jobs[s.id])return;
-  if(cloud)return cloudBegin(s,type,voice);
+  if(cloud)return cloudBegin(s,type,voice,take);
   const config=configsFor(type).find(c=>c.preferred)||configsFor(type)[0];
   const queued=Object.values(state.jobs).filter(j=>j.config===config?.id);
   const today=new Date();today.setHours(0,0,0,0);const month=new Date(today);month.setDate(1);
   const recent=state.usage.filter(x=>x.config===config?.id);
-  const chars=type==='voice'?s.text.length:buildText(s).length;
+  const chars=type==='voice'?take.input.length:buildText(s).length;
   if(config?.perDay && recent.filter(x=>x.at>=today).length+queued.length>=config.perDay ||
      config?.perStory && chars>config.perStory ||
      config?.perMonth && recent.filter(x=>x.at>=month).reduce((n,x)=>n+x.chars,0)+queued.reduce((n,j)=>n+j.chars,0)+chars>config.perMonth){
     go('edit',s.id);notify('已达到这项服务的用量限制。稿件已保留，可在家庭设置中调整。');return;
   }
-  const reserve=type==='voice'?Math.ceil([...s.text].length/4)*8000:0;
+  const reserve=type==='voice'?Math.ceil([...take.input].length/4)*8000:0;
   const pending=Object.values(state.jobs).reduce((n,j)=>n+(j.reserve||0),0);
-  if(used()+pending+reserve+bytes(s.text)+1024>limitBytes){quotaMessage('空间不足，稿件已保留。');return;}
-  state.jobs[s.id]={type,voice,reserve,config:config?.id,chars,due:Date.now()+1400};save();schedule(s.id);go('edit',s.id);
+  if(used()+pending+reserve+bytes(take?.input??s.text)+1024>limitBytes){quotaMessage('空间不足，稿件已保留。');return;}
+  state.jobs[s.id]={...take,type,voice,reserve,config:config?.id,chars,due:Date.now()+1400};save();schedule(s.id);go('edit',s.id);
 }
 function quotaMessage(msg){
   dialog('家庭额度',`<p>${html(msg)}</p><p class="hint">故事 ${state.stories.length}/100 · 家人 ${state.people.length}/20 · 空间 ${(used()/1e6).toFixed(1)}/100 MB</p>`,act('dismiss','稍后整理')+submitBtn('整理作品'),()=>{accepted();studioTab='all';go('create')});
@@ -139,33 +158,62 @@ forms.set('new-story',data=>{
   if(importMode)create();else withService('write',create);
 });
 function manuscriptChapters(text){
-  const headings=[...text.matchAll(/^第[0-9]+章[^\S\n]+([^\n]+)$/gm)];
-  return headings.map((match,i)=>({
-    title:match[0].trim(),
-    text:text.slice(match.index+match[0].length,headings[i+1]?.index).trim()
-  }));
+  const headings=[...text.matchAll(/^第[ \t]*[0-9零〇一二两三四五六七八九十百千]+[ \t]*章(?:[ \t　：:、·—-][^\n]*)?\r?$/gm)];
+  if(!headings.length)return [];
+  const chapters=headings.map((heading,i)=>{
+    const start=heading.index+heading[0].length,end=headings[i+1]?.index??text.length;
+    return {title:heading[0].trim(),text:text.slice(start,end).trim(),start,end};
+  });
+  if(text.slice(0,headings[0].index).trim())chapters.unshift({title:'序言',text:text.slice(0,headings[0].index).trim(),start:0,end:headings[0].index});
+  return chapters;
+}
+let editingChapter=null;
+function replaceChapter(text,section,body){
+  if(!section)return body;
+  return text.slice(0,section.start)+(section.start?'\n\n':'')+body+(section.end<text.length?'\n\n':'')+text.slice(section.end);
+}
+function narrationTake(s){
+  const section=editingChapter;
+  return section?{chapter:section.index,title:section.title,input:section.text.trim()}:{title:s.title,input:s.text.trim()};
 }
 function editor(){
   const s=story(routeId);if(!s)return '<div class="wrap">'+empty('找不到这篇作品','回稿架挑另一篇。',act('create','我的稿架'))+'</div>';
   const job=state.jobs[s.id];
   if(job)return jobReader(s,job);
-  const chapters=cloud?manuscriptChapters(s.text):[];
+  const chapters=manuscriptChapters(s.text);
+  const index=Math.min(Number(sessionStorage.getItem('chapter-'+s.id))||0,chapters.length-1);
+  editingChapter=chapters[index]?{...chapters[index],index}:null;
+  const failed=failedVoiceFor(s,editingChapter?.index);
+  const contents=pick('chapter','章节目录',chapters.map((ch,i)=>[String(i),ch.title]),String(index));
+  const recordings=s.recordings.filter(r=>r.chapter===editingChapter?.index);
+  const earlier=s.recordings.filter(r=>r.chapter!==editingChapter?.index && !chapters[r.chapter]);
   return `<div class="wrap section-page editing-desk">${state.tourV2?.story===s.id?coach(3)+coach(4):''}${act('create','我的稿架','light')}<div class="head"><h1 style="font-size:2.2rem">改稿与录音</h1><span class="pill">${s.archived?'已归档':s.published?'已发布 · 可继续改稿':'草稿'}</span></div>
-  <div class="card"><form id="edit-form">${input('title','标题',s.title)}${area('text','故事正文',s.text,8)}
+  <div class="card"><form id="edit-form">${input('title','标题',s.title)}${contents}${area('text',html(editingChapter?.title||'故事正文'),editingChapter?.text??s.text,10)}
   <small id="save-state">${cloud?'草稿自动同步到家庭书架':'草稿自动保存于当前浏览器'}</small><details><summary>封面、系列与版本</summary>${pick('cover','封面主题',s.cover?.startsWith('cover-')?[...covers,[s.cover,'我的图片','flower']]:covers,s.cover)}${cloud?'<label>上传自己的封面<input type="file" accept="image/png,image/jpeg,image/webp" id="cover-upload"></label>':''}${input('series','系列',s.series)}
   <div class="check-list">${s.versions.map((v,i)=>act('restore','恢复「'+html(v.title)+'」 · '+new Date(v.at).toLocaleTimeString(),'secondary',String(i))).join('')||'保存版本后可在这里恢复。'}</div></details>
   <p role="status" ${s.writeError?'':'hidden'}>${html(s.writeError)}</p><div class="actions">${submitBtn('保存版本')}${act('rewrite','改写一段','secondary')}${s.failedWrite&&s.failedWrite.actor===cloudAdult?act('retry-write','继续写作（已完成 '+Number(s.failedWrite.completed)+' 章）','primary'):!s.text?act('regen','生成草稿','secondary'):''}</div></form></div>
-  <div class="card"><h2>给故事配音</h2><p class="hint">${chapters.length?'可选一章建立独立配音稿，试听后生成这一章的朗读。':cloud?'用选好的声音先试读一句，听好后再合成整篇。':'本地体验使用设备中文朗读。'}</p>
-  ${pick('voice','声音',voices,state.prefs[state.kid]?.voice||voices[0][0])}<div class="actions">${act('short-preview','试听一句')}${!chapters.length||s.text.length<=4000?act('record','生成朗读','primary'):''}</div>
-  ${chapters.length?pick('record-chapter','按章配音',chapters.map((ch,i)=>[String(i),ch.title]),'0')+act('open-chapter','打开本章配音稿','secondary'):''}
-  ${cloud&&s.failedVoice&&s.failedVoice.actor===cloudAdult?'<p>上次已保存 '+Number(s.failedVoice.completed||0)+' 段。</p>'+act('retry-voice','继续生成剩余片段'):''}
-  ${s.recordings.map(r=>`<div class="list-row"><div class="grow"><strong>${html(r.title)}</strong><div class="meta">${html(r.voice)} · 约 ${time(r.duration)}${s.published?.rid===r.id?' · 已发布':''}</div></div>${act('audition','试听','secondary',r.id)}${act('publish','放进书架','primary',r.id)}${r.cloud?'<a class="secondary" download="story.wav" href="/api/audio/'+encodeURIComponent(r.id)+'">下载音频</a>':''}${act('drop-record','删除录音','light',r.id)}</div>`).join('')}</div>
+  <div class="card"><h2>${editingChapter?html(editingChapter.title)+' · 配音':'给故事配音'}</h2>
+  ${pick('voice','声音',voices,state.prefs[state.kid]?.voice||voices[0][0])}<div class="actions">${act('short-preview','试听一句')}${act('record',editingChapter?'生成本章朗读':'生成朗读','primary')}</div>
+  ${cloud&&failed&&failed.actor===cloudAdult?'<p>上次已保存 '+Number(failed.completed||0)+' 段。</p>'+act('retry-voice','继续生成剩余片段'):''}
+  ${recordingRows(s,recordings)}</div>
+  ${earlier.length?'<details class="card"><summary>其他已存录音</summary>'+recordingRows(s,earlier)+'</details>':''}
   <details class="card"><summary>作品管理</summary><div class="actions">${act('sequel','写下一集')}${act('export','导出文本')}${act('archive',s.archived?'移出归档':'归档')}${s.published?act('unpublish','撤回发布'):''}${act('delete-story','删除作品','danger')}</div></details></div>`;
+}
+function recordingRows(s,records){
+  return records.map(r=>`<div class="list-row"><div class="grow"><strong>${html(r.title)}</strong><div class="meta">${html(r.voice)} · 约 ${time(r.duration)}${publishedIds(s).includes(r.id)?' · 已发布':''}</div></div>${act('audition','试听','secondary',r.id)}${act('publish','放进书架','primary',r.id)}${r.cloud?'<a class="secondary" download="story.wav" href="/api/audio/'+encodeURIComponent(r.id)+'">下载音频</a>':''}${act('drop-record','删除录音','light',r.id)}</div>`).join('');
+}
+function failedVoiceFor(s,chapter){
+  return chapter===undefined?s.failedVoice:s.failedChapters?.[chapter];
 }
 function storeForm(){
   const f=$('#edit-form'),s=story(routeId);if(!f||!s)return true;
-  const d=new FormData(f),text=d.get('text'),title=d.get('title'),series=d.get('series');
+  const d=new FormData(f),body=d.get('text'),title=d.get('title'),series=d.get('series');
+  const text=editingChapter?.text===body?s.text:replaceChapter(s.text,editingChapter,body);
   if(used()+bytes(text)+bytes(title)+bytes(series)-bytes(s.text)-bytes(s.title)-bytes(s.series)>limitBytes){notify('空间不足，新输入仍在编辑框内。');return false;}
+  if(editingChapter && text!==s.text){
+    editingChapter.end+=text.length-s.text.length;
+    editingChapter.text=body;
+  }
   Object.assign(s,{text,title,series,cover:d.get('cover'),updated:Date.now()});save();return true;
 }
 function snapshot(s,next=s){
@@ -181,12 +229,19 @@ document.addEventListener('input',e=>{
   if(e.target.closest('#new-story')){const key={title:'import-title',body:'import-body',idea:'story-idea'}[e.target.name];if(key&&!cloud)sessionStorage.setItem(key,e.target.value);}
   if(e.target.closest('#edit-form')&&storeForm())$('#save-state').textContent=cloud?'正在同步草稿…':'已保存草稿';
 });
-document.addEventListener('change',e=>{if(e.target.closest('#edit-form'))storeForm()});
+document.addEventListener('change',e=>{
+  if(!e.target.closest('#edit-form'))return;
+  if(!storeForm())return;
+  if(e.target.name==='chapter'){
+    sessionStorage.setItem('chapter-'+routeId,e.target.value);
+    render();$('[aria-controls=pick-chapter-options]').focus({preventScroll:true});
+  }
+});
 forms.set('edit-form',()=>{if(!storeForm())return;const s=story(routeId);if(!s.title.trim()||!s.text.trim())throw Error('请补全标题与正文。');snapshot(s);render();notify('版本已保存。')});
 on('restore',index=>confirmAction('恢复此版本？','当前稿件会先保存为一个版本。','恢复',()=>{const s=story(routeId),v=s.versions[Number(index)];snapshot(s,v);render()}));
 on('regen',()=>withService('write',()=>beginJob(story(routeId),'write')));
 function rewriteParagraph(){
-  const s=story(routeId),paras=s.text.split(/\n+/).filter(Boolean);if(!paras.length){notify('请先写下正文。');return;}
+  const s=story(routeId),paras=(editingChapter?.text??s.text).split(/\n+/).filter(Boolean);if(!paras.length){notify('请先写下正文。');return;}
   dialog('改写一段',pick('paragraph','选择段落',paras.map((p,i)=>[String(i),p.slice(0,26)]),'0')+area('instruction','希望怎么改？','让语气更温柔',2),submitBtn(cloud?'使用写作额度生成建议':'预览改写'),async d=>{
     const idx=Number(d.get('paragraph')),wish=d.get('instruction').trim();
     let proposed;
@@ -197,29 +252,25 @@ function rewriteParagraph(){
     }else proposed=wish.includes('短')?paras[idx].split(/[，。]/)[0]+'。':'夜色轻轻落下来。'+paras[idx].replace(/[！!]/g,'。');
     dialog('确认改写',area('replacement','改写结果（可编辑）',proposed,4),submitBtn('替换这一段'),v=>{
       const edited=v.get('replacement').trim();if(!edited)throw Error('请输入正文。');const next=paras.map((p,i)=>i===idx?edited:p).join('\n\n');
-      snapshot(s,{title:s.title,text:next});accepted();render();
+      snapshot(s,{title:s.title,text:replaceChapter(s.text,editingChapter,next)});accepted();render();
     });
   });
 }
-on('open-chapter',()=>{
-  const parent=story(routeId);
-  const chapter=manuscriptChapters(parent.text)[Number($('[name=record-chapter]').value)];
-  if(!chapter?.text){notify('这一章还没有正文。');return;}
-  let draft=state.stories.find(s=>s.parentStory===parent.id && s.chapterHeading===chapter.title);
-  if(!draft){
-    if(state.stories.length>=100){quotaMessage('书架已放满 100 个故事。');return;}
-    draft=makeStory(chapter.title,chapter.text,parent.title,chapter.title);
-    Object.assign(draft,{cover:parent.cover,parentStory:parent.id,chapterHeading:chapter.title});
-    if(used()+bytes(JSON.stringify(draft))>limitBytes){quotaMessage('家庭空间不足。');return;}
-    state.stories.unshift(draft);save();
-  }
-  go('edit',draft.id);
-});
 on('rewrite',()=>cloud?withService('write',rewriteParagraph):rewriteParagraph());
-on('short-preview',()=>cloud?withService('voice',()=>confirmAction('试听故事开头？','服务商将按试听文本计费。','生成试听',()=>cloudPreview(story(routeId),$('[name=voice]').value))):sayPreview(story(routeId).text.split(/[。！？]/)[0]||'晚安，愿你做个好梦。',$('[name=voice]').value));
-on('record',()=>{const s=story(routeId),v=$('[name=voice]').value;if(!s.text.trim()||!s.title.trim()){notify('请先补全标题和正文。');return;}
-  const same=s.recordings.find(r=>r.text===s.text&&r.voice===v&&(!cloud||r.provider===(configsFor('voice').find(c=>c.preferred)||configsFor('voice')[0])?.provider));if(same){notify('已找到相同朗读，可以直接试听或发布。');return;}
-  withService('voice',()=>confirmAction('生成这篇朗读？',s.text.length+' 字 · '+v+(cloud?'。将发送给所选服务商并按其价格计费。':'。本次使用本地预演，不会产生服务商费用。'),'生成朗读',()=>beginJob(s,'voice',v)));
+on('short-preview',()=>{
+  if(!storeForm())return;
+  const s=story(routeId),take=narrationTake(s),voice=$('[name=voice]').value;
+  if(!take.input){notify('先写一句故事。');return;}
+  if(cloud)withService('voice',()=>confirmAction('试听开头一句？','服务商将按试听文本计费。','生成试听',()=>cloudPreview({...take,text:take.input,cover:s.cover},voice)));
+  else sayPreview(take.input.split(/[。！？]/)[0],voice);
+});
+on('record',()=>{
+  if(!storeForm())return;
+  const s=story(routeId),take=narrationTake(s),v=$('[name=voice]').value;
+  if(!take.input||!s.title.trim()){notify('请先补全标题和正文。');return;}
+  const same=s.recordings.find(r=>r.chapter===take.chapter&&r.text===take.input&&r.voice===v&&(!cloud||r.provider===(configsFor('voice').find(c=>c.preferred)||configsFor('voice')[0])?.provider));
+  if(same){notify('已找到相同朗读，可以直接试听或发布。');return;}
+  withService('voice',()=>confirmAction('生成「'+take.title+'」的朗读？',take.input.length+' 字 · '+v+(cloud?'。将发送给所选服务商并按其价格计费。':'。本次使用本地预演。'),'生成朗读',()=>beginJob(s,'voice',v,take)));
 });
 async function sayPreview(text,style){
   stopPlayback();const token=speechRun,voice=await localMandarinVoice();
@@ -236,8 +287,25 @@ async function sayPreview(text,style){
 }
 
 on('audition',rid=>{const r=story(routeId).recordings.find(x=>x.id===rid);if(r.cloud)return playTake(r,story(routeId).cover);sayPreview(r.text,r.voice);dialog('试听朗读','<p>'+html(r.title)+' · '+html(r.voice)+'</p>',submitBtn('结束试听'),()=>{stopPlayback();accepted()},stopPlayback)});
-on('publish',rid=>{const s=story(routeId);dialog('放进谁的书架？','<div class="check-list">'+children().map(k=>`<label><input type="checkbox" name="kids" value="${html(k.id)}" ${(s.published?.kids||[state.kid]).includes(k.id)?'checked':''}>${html(k.name)}</label>`).join('')+'</div>',submitBtn('确认发布'),d=>{const kids=d.getAll('kids');if(!kids.length)throw Error('至少选择一位听众。');s.published={rid,kids,cover:s.cover,title:s.title};s.archived=false;save();accepted();if(activeTour()&&state.tourV2.step===4&&state.tourV2.story===s.id){advanceTour(4,5,s.id);state.kid=kids.includes(state.kid)?state.kid:kids[0];save();go('shelf')}else render();notify('故事已放进所选孩子的书架。')})});
-on('drop-record',id=>{const s=story(routeId);if(s.published?.rid===id){notify('请先撤回发布，再删除这版朗读。');return;}confirmAction('删除这版朗读？','稿件和其他朗读会保留。','删除',()=>{s.recordings=s.recordings.filter(r=>r.id!==id);save();render()})});
+on('publish',rid=>{
+  const s=story(routeId),record=s.recordings.find(r=>r.id===rid);
+  const recordingIds=record.chapter===undefined?[rid]:s.recordings.filter(r=>r.id===rid||
+    (publishedIds(s).includes(r.id)&&r.chapter!==undefined&&r.chapter!==record.chapter))
+    .sort((a,b)=>a.chapter-b.chapter).map(r=>r.id);
+  const audience=children().map(k=>`<label><input type="checkbox" name="kids" value="${html(k.id)}" ${(s.published?.kids||[state.kid]).includes(k.id)?'checked':''}>${html(k.name)}</label>`).join('');
+  const summary=record.chapter===undefined?'':'<p>发布「'+html(record.title)+'」后，所选听众可收听本书已发布的 '+recordingIds.length+' 章。</p>';
+  dialog('放进谁的书架？',summary+'<div class="check-list">'+audience+'</div>',submitBtn('确认发布'),d=>{
+    const kids=d.getAll('kids');if(!kids.length)throw Error('至少选择一位听众。');
+    s.published={rid:recordingIds[0],kids,cover:s.cover,title:s.title};
+    if(record.chapter!==undefined)s.published.tracks=recordingIds;
+    s.archived=false;save();accepted();
+    if(activeTour()&&state.tourV2.step===4&&state.tourV2.story===s.id){
+      advanceTour(4,5,s.id);state.kid=kids.includes(state.kid)?state.kid:kids[0];save();go('shelf');
+    }else render();
+    notify('故事已放进所选孩子的书架。');
+  });
+});
+on('drop-record',id=>{const s=story(routeId);if(publishedIds(s).includes(id)){notify('请先撤回发布，再删除这版朗读。');return;}confirmAction('删除这版朗读？','稿件和其他朗读会保留。','删除',()=>{s.recordings=s.recordings.filter(r=>r.id!==id);save();render()})});
 on('archive',()=>{const s=story(routeId);s.archived=!s.archived;save();render()});
 on('unpublish',()=>confirmAction('从孩子书架撤回？','家长仍然可以编辑和重新发布。','撤回',()=>{story(routeId).published=null;stopPlayback();save();render()}));
 on('delete-story',()=>confirmAction('删除整篇作品？','稿件、所有版本及朗读都会删除。','确认删除',()=>{const id=routeId;state.stories=state.stories.filter(s=>s.id!==id);delete state.jobs[id];if(now?.id===id)stopPlayback();save();go('create')}));

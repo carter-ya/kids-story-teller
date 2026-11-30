@@ -195,3 +195,6 @@ body:has(#app[aria-busy]) .mast-inner,
 .reader-prose{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.95}
 .reader-prose:not(:empty){margin-block:1.35rem}
 .reader-paper [data-reader-current]{border-top:1px solid #d9caaa;padding-top:1.25rem;scroll-margin-top:9rem}
+
+[data-reader-end]{scroll-margin-bottom:1.5rem}
+body:has(#mini:not([hidden])) [data-reader-end]{scroll-margin-bottom:7rem}

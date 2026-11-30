@@ -93,13 +93,21 @@ try{
   const {cover}=await uploaded.json(),coverPath='covers/'+cover.slice(6);
   const heartbeat=await db.prepare('SELECT tick,last_success FROM maintenance WHERE id=1').first();
   assert.ok(heartbeat.tick>1&&heartbeat.last_success>0,'first queue maintenance cycle finished');
-  const state={people:[{id:'kid',name:'小兔',kind:'孩子'}],stories:[{id:'story',text:'正文',title:'故事',versions:[],recordings:takes,published:{cover,rid:takes[0].id,kids:['kid']}}],configs:[]};
+  const state={people:[{id:'kid',name:'小兔',kind:'孩子'}],stories:[{id:'story',text:'正文',title:'故事',versions:[],recordings:[...takes,{id:retryId}],published:{cover,rid:takes[0].id,tracks:takes.map(r=>r.id),kids:['kid']}}],configs:[]};
   assert.equal((await api('library','PUT',{revision:0,state})).status,200);
   const archive=await api('family/archive');assert.equal(archive.status,200);
   const tar=Buffer.from(await archive.arrayBuffer());assert.ok(tar.includes(Buffer.from('family.json')));assert.ok(tar.includes(image));assert.ok(!tar.includes(Buffer.from('test-fixture-only')));
   assert.equal((await api('session/child','POST',{kid:'kid'})).status,200);
   assert.equal((await api('audio/'+takes[0].id)).status,200);
-  assert.equal((await api('audio/'+takes[1].id)).status,404);
+  assert.equal((await api('audio/'+takes[1].id)).status,200);
+  assert.equal((await api('audio/'+retryId)).status,404);
+  for(const [i,r] of takes.entries()){
+    assert.equal((await api('library','PATCH',{id:'story',recording:r.id,progress:i+1})).status,200);
+  }
+  const childShelf=(await (await api('library')).json()).state;
+  assert.deepEqual(childShelf.stories[0].recordings.map(r=>r.id),takes.map(r=>r.id));
+  assert.equal(childShelf.progress['kid:story:'+takes[0].id].pos,1);
+  assert.equal(childShelf.progress['kid:story:'+takes[1].id].pos,2);
   assert.equal((await api(coverPath)).status,200);assert.equal((await api('family/archive')).status,403);
   await db.prepare("UPDATE email_send_limits SET expires=0 WHERE bucket LIKE 'cooldown:%'").run();
   assert.equal((await signIn()).status,200);

@@ -1,7 +1,7 @@
 import {writingReserve} from './story-writing.mjs';
 import {serviceFor,keyForConfig} from './configs.mjs';
 import {admin,ApiError,hash,json,readJson,requireValue,validProvider} from './common.mjs';
-import {getSecret,shelf} from './family.mjs';
+import {getSecret,publishedIds,shelf} from './family.mjs';
 import {hasStyle,narrate,writeStory} from './providers.mjs';
 
 const objectKey=(family,id)=>family+'/audio/'+id+'.wav';
@@ -207,7 +207,7 @@ export async function generation(req,env,session,id,audio){
   requireValue(j.kind==='voice'&&j.status==='done',404,'找不到录音。');
   if(session.kid){
     const {state}=await shelf(env,family);
-    requireValue(state?.people.some(p=>p.id===session.kid&&p.kind==='孩子')&&state.stories.some(s=>!s.archived&&s.published?.rid===id&&s.published.kids.includes(session.kid)),404,'找不到录音。');
+    requireValue(state?.people.some(p=>p.id===session.kid&&p.kind==='孩子')&&state.stories.some(s=>!s.archived&&publishedIds(s).includes(id)&&s.published.kids.includes(session.kid)),404,'找不到录音。');
   }
   const headers={'Content-Type':'audio/wav','Cache-Control':'private, no-store','Accept-Ranges':'bytes'};
   let start=0,end=j.bytes-1,status=200;
@@ -231,7 +231,7 @@ export async function maintainJobs(env){
   const old=await env.DB.prepare("SELECT family,id FROM generation WHERE status IN ('done','failed','deleting') AND touched<unixepoch()-86400 ORDER BY touched LIMIT 30").all();
   for(const j of old.results){
     const row=await shelf(env,j.family),s=row.state;
-    const linked=s&&(Object.values(s.jobs||{}).some(job=>job.request===j.id)||s.stories.some(st=>st.failedVoice?.request===j.id||st.failedWrite?.request===j.id||st.recordings.some(r=>r.id===j.id)));
+    const linked=s&&(Object.values(s.jobs||{}).some(job=>job.request===j.id)||s.stories.some(st=>st.failedVoice?.request===j.id||Object.values(st.failedChapters||{}).some(job=>job.request===j.id)||st.failedWrite?.request===j.id||st.recordings.some(r=>r.id===j.id)));
     if(linked){await env.DB.prepare('UPDATE generation SET touched=unixepoch() WHERE family=? AND id=?').bind(j.family,j.id).run();continue;}
     const claimed=await env.DB.prepare("UPDATE generation SET status='deleting' WHERE family=? AND id=? AND EXISTS(SELECT 1 FROM families WHERE id=? AND revision=?)").bind(j.family,j.id,j.family,row.revision).run();
     if(!claimed.meta.changes)continue;
