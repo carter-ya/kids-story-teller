@@ -392,6 +392,16 @@ try {
   await exists('[data-act=publish]');assert.match(await js("document.querySelector('.coach').textContent"),/4 \/ 5/);await click('[data-act=publish]');await click('#dialog-actions [type=submit]');
   await exists('[data-act=tour-listen]');await click('[data-act=tour-listen]');
   await exists('.storybook-player');assert.equal(await js('state.tourV2.step'),0);
+  const singleBook=await js('routeId');
+  await click('[data-nav=create]');await click('[data-act=edit][data-id="'+singleBook+'"]');
+  const singleText=await js("document.querySelector('[name=text]').value");
+  await fill('[name=text]','第1章 云朵上的晚餐\n\n'+singleText);
+  assert.match(await js("document.querySelector('[data-book-shelf-status]').textContent"),/章节结构已更改，书架上仍有 1 段旧录音/);
+  await click('#edit-form [type=submit]');await click('[data-act=record]');await exists('.editor-voice [data-act=publish]');
+  await click('[data-book-shelf-status] [data-act=publish-all]');assert.match(await js("document.querySelector('#dialog-body').textContent"),/撤下旧稿录音/);
+  await click('#dialog-actions [type=submit]');
+  assert.equal(await js("document.querySelector('[data-book-shelf-status]').textContent"),'已上架');
+  assert.deepEqual(await js("listed().find(b=>b.id===routeId).tracks.map(t=>t.chapterTitle)"),['第1章 云朵上的晚餐']);
   await click('[data-nav=create]');await click('[data-act=mode]');
   await fill('[name=title]','雨夜来信');await fill('[name=body]','第1章 邮局\n\n小狐狸收到了信。\n\n第2章 到家\n\n小兔轻轻敲门。');
   await click('#new-story [type=submit]');await exists('.chapter-list');

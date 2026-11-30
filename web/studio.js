@@ -251,8 +251,8 @@ on('cover-options',scope=>{
 });
 // Compare the draft with the title, art and text actually available on the child's shelf.
 function shelfEdition(s,chapters=manuscriptChapters(s.text)){
-  const byChapter=new Map(),bookChanges=[];
-  if(!s.published||s.archived)return {byChapter,bookChanges,pending:0,label:s.archived?'已归档':'草稿'};
+  const byChapter=new Map(),bookChanges=[],unmatched=[];
+  if(!s.published||s.archived)return {byChapter,bookChanges,unmatched,pending:0,label:s.archived?'已归档':'草稿'};
   const ids=new Set(publishedIds(s));
   const live=s.recordings.filter(r=>ids.has(r.id));
   if(s.title!==(s.published.title||live[0]?.title||s.title))bookChanges.push('书名');
@@ -260,7 +260,9 @@ function shelfEdition(s,chapters=manuscriptChapters(s.text)){
   let pending=0;
   for(const r of live){
     const ch=chapters[r.chapter];
-    if(!ch&&(chapters.length||r.chapter!==undefined))continue;
+    if(!ch&&(chapters.length||r.chapter!==undefined)){
+      unmatched.push(r);continue;
+    }
     const text=(ch?ch.text:s.text).trim(),changes=[];
     if(ch&&ch.title!==r.title)changes.push('章名');
     if(ch&&(s.chapterCovers?.[ch.key]?.id||null)!==(r.cover||null))changes.push('章封');
@@ -269,12 +271,13 @@ function shelfEdition(s,chapters=manuscriptChapters(s.text)){
     byChapter.set(r.chapter,{changes,ready});
     if(changes.length)pending++;
   }
-  return {byChapter,bookChanges,pending,label:pending||bookChanges.length?'待更新上架':'已上架'};
+  return {byChapter,bookChanges,unmatched,pending,label:pending||bookChanges.length||unmatched.length?'待更新上架':'已上架'};
 }
 function bookShelfStatus(edition){
   const parts=[studioBadge(edition.label,'book-state')];
   if(edition.bookChanges.length)parts.push('<span>'+edition.bookChanges.join('、')+'已更改</span>'+act('update-book-shelf','更新书架信息','light'));
   if(edition.pending)parts.push('<span>'+edition.pending+' '+(edition.byChapter.has(undefined)?'篇':'章')+'待更新上架</span>');
+  if(edition.unmatched.length)parts.push('<span>章节结构已更改，书架上仍有 '+edition.unmatched.length+' 段旧录音。</span>'+act('publish-all','检查上架章节','light'));
   return parts.join('');
 }
 function chapterShelfNotice(edition,index){
@@ -612,7 +615,9 @@ on('publish-all',()=>{
     }
   }
   if(!ready.length){notify('还没有与当前正文一致的录音，请先配音。');return;}
+  const removed=s.recordings.filter(r=>live.includes(r.id)&&!takes.some(t=>t.chapter===r.chapter));
   const info='<p>本次上架 '+ready.length+' 章，共 '+tracks.length+' 章可播放。</p>'+
+    (removed.length?'<p>确认后，将从书架撤下旧稿录音：'+removed.map(r=>html(r.title)).join('、')+'。</p>':'')+
     (missing.length?'<details><summary>'+missing.length+' 章缺少最新配音</summary><p>'+missing.map(html).join('、')+'。已上架的章节沿用原录音。</p></details>':'');
   dialog('一键上架',info+'<div class="check-list">'+audienceChoices(s)+'</div>',submitBtn('确认上架'),d=>publishSelection(s,ready,tracks,d.getAll('kids')));
 });
