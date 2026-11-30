@@ -13,21 +13,21 @@ npm run db:local
 npm run dev
 ```
 
-在被 Git 忽略的 `.dev.vars` 中设置 `RESEND_API_KEY`、`RESEND_FROM`、`TURNSTILE_SITE_KEY` 和 `TURNSTILE_SECRET_KEY`。本地使用允许 localhost 的开发小部件。发件地址须使用你在 Resend 验证过的域名。打开 Wrangler 显示的地址，点「家长登录」，输入邮箱和邮件中的六位验证码。首次验证后自动创建家庭。在「我的家庭 → 模型与声音」连接 OpenAI 或 DeepSeek，选择写作模型或使用配音预设，先试听再生成朗读。可以直接导入自己的稿件。把设备交给孩子前，点「交给孩子」。
+在被 Git 忽略的 `.dev.vars` 中设置 `RESEND_API_KEY`、`RESEND_FROM`、`TURNSTILE_SITE_KEY` 和 `TURNSTILE_SECRET_KEY`。本地使用允许 localhost 的开发小部件。发件地址须使用你在 Resend 验证过的域名。打开 Wrangler 显示的地址，点「家长登录」，输入邮箱和邮件中的六位验证码。首次验证后自动创建家庭。在「我的家庭 → 模型与声音」连接 OpenAI 或 DeepSeek，选择写作模型和配音音色，先试听再生成朗读。可以直接导入自己的稿件。把设备交给孩子前，点「交给孩子」。
 
-Workers 提供同源 API，D1 保存家庭、会话、任务和加密后的凭据，私有 R2 保存书架及 WAV 录音，Queues 执行写作和配音。每个家庭最多 20 人、100 篇故事、100 MB。单次书架 JSON 请求限 8 MB，单篇配音最多 4000 字、32 MB。后台会回收未引用的录音，临时试听至少保留一天。不同设备同时编辑时页面提示版本冲突，可先导出稿件再重新加载。
+Workers 提供同源 API，D1 保存家庭、会话、任务和加密后的凭据，私有 R2 保存书架、封面及 WAV 录音，Queues 执行写作、配音和封面生成。每个家庭最多 20 人、100 篇故事、100 MB。单次书架 JSON 请求限 8 MB，单篇配音最多 4000 字、32 MB。后台会回收未引用的录音，临时试听至少保留一天。不同设备同时编辑时页面提示版本冲突，可先导出稿件再重新加载。
 
 云端写作由模型拟书名和正文。家长可在想法里写「播放时长 2 小时左右」。系统按每分钟约 180 个汉字或英文单词估算，超过 5 分钟时先拟大纲，再按每章约 5 分钟生成，支持最长 4 小时。例如 2 小时约为 24 章、21600 个朗读字。实际时长取决于声音和停顿。写作中可查看已完成章数，分章任务中断后可在编辑器继续写作。每次模型调用会消耗所选服务的额度。
 
 家长可在写作时阅读已保存的章节，以及模型正在生成的正文。页面默认跟随最新输出，向上翻阅时暂停，点「继续跟随最新内容」可恢复。调整篇幅时保留当前草稿，定稿后在同一位置更新本章。刷新后可接着读，离开页面后任务继续。配音时也可以阅读原稿。
 
-全稿保存在一部作品中，可保存完整版本或导出全文。在左侧可滚动的「章节目录」选择一章。宽屏中间显示正文，右侧可以试听、配音和发布。「生成本章朗读」使用当前章节的正文，录音可逐章试听和发布。孩子在播放器的「播放章节」中切换已发布的章节，每章单独记录播放进度。整部两小时的未压缩 WAV 约需 346 MB，超过家庭的 100 MB 空间，按需配音时也须留意累计用量。
+全稿保存在一部作品中，可保存完整版本或导出全文。在左侧可滚动的「章节目录」选择一章。在作品顶部点「改书名」，书名最多 48 个字符。选中章节后点「改章名」，章名最多 24 个字符，章号自动保留。正文下方实时显示字数，汉字逐字计，英文单词和连续数字各计一字，空白和标点不计。宽屏中间显示正文，右侧可以试听、配音和发布。「生成本章朗读」使用当前章节的正文，录音可逐章试听和发布。孩子在播放器的「播放章节」中切换已发布的章节，每章单独记录播放进度。整部两小时的未压缩 WAV 约需 346 MB，超过家庭的 100 MB 空间，按需配音时也须留意累计用量。
 
 ## 部署到 Cloudflare
 
 在目标账户创建 D1 数据库 `story-families`、R2 存储桶 `story-family-files` 和队列 `story-narration`，在自己的部署配置中填写 D1 的 `database_id`。使用 `npx wrangler secret put VAULT_KEY` 设置单独生成的 64 位十六进制密钥。用同一部署配置分别执行 `npx wrangler secret put RESEND_API_KEY` 和 `npx wrangler secret put RESEND_FROM`，按提示填写发送密钥和已验证域名的发件地址。运行 `npx wrangler d1 migrations apply DB --remote`（包括 `0009_writing_preview.sql`）后执行 `npx wrangler deploy --keep-vars`，保留控制台中配置的发件地址。在 Cloudflare Turnstile 创建 Invisible 小部件并限定本站域名，将站点公钥配置为 Worker 变量 `TURNSTILE_SITE_KEY`，通过 Wrangler secret 配置 `TURNSTILE_SECRET_KEY`。以 HTTPS 访问站点，保持 R2 私有。仓库配置不含真实邮箱、账号标识或服务商密钥。
 
-平台开销取决于账号总用量，100 MB 是单个家庭的应用额度。Queues 和 R2 各有免费用量，写作和配音由家长的服务商账户独立计费。[Queues 价格](https://developers.cloudflare.com/queues/platform/pricing/) · [R2 价格](https://developers.cloudflare.com/r2/pricing/)
+平台开销取决于账号总用量，100 MB 是单个家庭的应用额度。Queues 和 R2 各有免费用量，写作、配音和绘图由家长的服务商账户独立计费。[Queues 价格](https://developers.cloudflare.com/queues/platform/pricing/) · [R2 价格](https://developers.cloudflare.com/r2/pricing/)
 
 ## 验证
 
@@ -76,11 +76,13 @@ node tests/frontend-smoke.mjs http://127.0.0.1:8000/
 
 Resend 的发送密钥仅供 Worker 使用。默认每 24 小时最多尝试发送 100 封验证码邮件；可用 `EMAIL_DAILY_LIMIT` 配置全站上限。测试模式的 `resend.dev` 发件地址仅能用于账户自己的收件箱。详见[发件域名设置](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)。
 
-在「模型与声音」中为写作和朗读分别建立配置。添加另一项服务时，表单会默认选用本人已保存的服务商、根地址和密钥，可直接保存，也可选择「输入新的 API Key」。复用后两项配置各自保存密钥，后续可单独更换或删除。密钥默认仅持有人可用，可勾选共享给其他成人。高级选项支持兼容协议的 HTTPS 根地址、每日调用次数、单次及每月输入字数。月和日的边界按 UTC 计算，重试从剩余片段计费计数。官方地址直接可用。公网部署设置 `PUBLIC_PROVIDER_GATEWAYS=1` 后，家长可以直接填入自选公网 HTTPS 网关；Worker 在使用前核验域名与公网 DNS 记录。私网预览可通过 `PROVIDER_ORIGINS` 指定受信网关来源（逗号分隔）。密钥只能在同一服务商和同一根地址下复用。年龄段与希望避开的内容随写作请求发送，孩子昵称不自动发送。
+在「模型与声音」中为写作、朗读和绘图分别建立配置。添加另一项服务时，表单会默认选用本人已保存的服务商、根地址和密钥，可直接保存，也可选择「输入新的 API Key」。复用后两项配置各自保存密钥，后续可单独更换或删除。密钥默认仅持有人可用，可勾选共享给其他成人。高级选项支持兼容协议的 HTTPS 根地址、每日调用次数、单次及每月输入字数。月和日的边界按 UTC 计算，重试从剩余片段计费计数。官方地址直接可用。公网部署设置 `PUBLIC_PROVIDER_GATEWAYS=1` 后，家长可以直接填入自选公网 HTTPS 网关；Worker 在使用前核验域名与公网 DNS 记录。私网预览可通过 `PROVIDER_ORIGINS` 指定受信网关来源（逗号分隔）。密钥只能在同一服务商和同一根地址下复用。年龄段与希望避开的内容随写作请求发送，孩子昵称不自动发送。
 
 ## 家庭内容与设备验收
 
-在故事工作台展开「封面、系列与版本」上传图片，浏览器缩小并重新编码为 WebP。已发布的孩子书架沿用家长确认时的封面。成品朗读可以直接下载 WAV。配音失败后可点「继续生成剩余片段」，已完整返回并保存的片段会复用。
+云端配音使用当前服务支持的音色。OpenAI Realtime 提供 Marin、Cedar、Alloy、Ash、Ballad、Coral、Echo、Sage、Shimmer 和 Verse。DeepSeek TTS 提供 Stella 和 Tide。[OpenAI Realtime 音色](https://developers.openai.com/api/docs/guides/realtime-conversations) · [DeepSeek TTS 音色](https://api-docs.deepseek.com/guides/tts/)
+
+在作品顶部点「生成封面」，首次使用时连接 OpenAI 绘图服务。默认模型为 `gpt-image-2`。可编辑根据书名和正文起草的画面描述，确认后生成一张 1024 × 1024 的 WebP 草稿封面。生成失败时保留原封面。也可展开「封面、系列与版本」上传自己的图片。已发布的孩子书架沿用家长确认时的封面。成品朗读可以直接下载 WAV。配音失败后可点「继续生成剩余片段」，已完整返回并保存的片段会复用。
 
 管理员可在家庭设置下载 TAR 归档，其中有家庭资料、作品、录音、封面和用量记录；邮箱登录信息与可解密的服务密钥不随归档导出。删除整个家庭需输入确认文字，会立即撤销访问，后台清理存储对象。首次 API 访问启动维护队列，以后每十分钟由延迟消息调度；D1 记录调度状态，后续访问也能唤醒中断的维护任务。此模式不占用账户 Cron 名额。
 

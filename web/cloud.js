@@ -161,18 +161,18 @@ on('revoke-adult',id=>confirmAction('撤销这位成人的访问？','该成人�
   await api('accounts/'+id,'DELETE');await refreshAccounts();await refreshServices();render();
 }));
 function cloudConfig(type,c,after){
-  const owned=cloudServices.filter(service=>service.owner===cloudAdult);
+  const owned=cloudServices.filter(service=>service.owner===cloudAdult&&(type!=='cover'||service.provider==='openai'));
   function suggestedSource(services){
     return services.find(s=>s.id===c?.id)||services.find(s=>s.type!==type&&s.preferred)||services.find(s=>s.type!==type)||services[0];
   }
   const initial=c||suggestedSource(owned);
   const p=initial?.provider||'openai';
   const defaultEndpoint=provider=>'https://api.'+provider+'.com/v1';
-  const body=pick('vendor','服务商',[['openai','OpenAI','moon'],['deepseek','DeepSeek','sun']],p)+
-    (type==='write'?input('model','写作模型',c?.model||defaultModel(p)):'<p>已配好两种声音，可先试听一句。</p>')+
+  const body=pick('vendor','服务商',type==='cover'?[['openai','OpenAI','moon']]:[['openai','OpenAI','moon'],['deepseek','DeepSeek','sun']],p)+
+    (type==='write'?input('model','写作模型',c?.model||defaultModel(p)):type==='cover'?input('model','绘图模型',c?.model||'gpt-image-2'):'<p>声音随配音服务切换，可在稿件中试听。</p>')+
     '<div id="key-source"></div>'+fieldSecret('key','API Key')+'<details><summary>地址与用量</summary>'+input('endpoint','兼容 API 根地址',initial?.endpoint||defaultEndpoint(p),400)+
     input('daily','每天最多生成次数（0 表示不限）',c?.perDay||0)+input('monthly','每月最多输入字数',c?.perMonth||0)+input('perStory','每次最多输入字数',c?.perStory||0)+'</details>'+
-    '<label><input type="checkbox" name="shared" '+(c?.share?'checked':'')+'> 授权家庭其他成人使用</label><p class="hint">写作会发送想法、年龄段和避讳，配音发送正文。生成消耗所选服务的额度。</p>';
+    '<label><input type="checkbox" name="shared" '+(c?.share?'checked':'')+'> 授权家庭其他成人使用</label><p class="hint">写作会发送想法、年龄段和避讳，配音发送正文，绘图发送确认过的封面描述。生成消耗所选服务的额度。</p>';
   dialog('连接'+typeName(type)+'服务',body,submitBtn(after?'保存并继续':'保存配置'),async d=>{
     const id=c?.managed?c.id:uid(),provider=d.get('vendor');
     const keyFrom=d.get('keyFrom');
@@ -203,7 +203,7 @@ function cloudConfig(type,c,after){
     if(!key.disabled)key.focus();
   };
   vendor.onchange=()=>{
-    if(model)model.value=defaultModel(vendor.value);
+    if(model && type==='write')model.value=defaultModel(vendor.value);
     key.value='';endpoint.value=defaultEndpoint(vendor.value);
     showSources(suggestedSource(owned.filter(s=>s.provider===vendor.value))?.id||'');
   };
@@ -225,7 +225,8 @@ function cloudBegin(s,type,style,take){
   const c=configsFor(type).find(c=>c.preferred)||configsFor(type)[0];
   const input=(type==='write'?s.idea:take.input).trim();
   if(input.length>(type==='voice'?4000:2000)){notify(type==='voice'?'请将本篇拆成 4000 字以内的章节。':'请将故事想法缩短至 2000 字以内。');return;}
-  const request=uid()+uid();
+  if(type==='voice'&&!voiceChoices().some(([id])=>id===style)){render();notify('请从当前配音服务的音色中重新选择。');return;}
+  const request=type==='cover'?crypto.randomUUID():uid()+uid();
   state.jobs[s.id]={request,actor:cloudAdult,type,voice:style||'',input,chapter:take?.chapter,title:take?.title??s.title,provider:c.provider,model:c.model,config:c.id,managed:c.managed||false,listener:state.kid};
   markCloud();go('edit',s.id);cloudPoll(s.id);
 }
@@ -289,6 +290,7 @@ function cloudPoll(id){
           if(result.title)s.title=result.title;
           delete s.failedWrite;delete s.writeError;
         }
+        else if(job.type==='cover'){s.cover=result.cover;delete s.coverError;}
         else{s.recordings.unshift({id:result.id,cloud:true,chapter:job.chapter,title:job.title,text:job.input,voice:job.voice,provider:job.provider,bytes:result.bytes,duration:result.duration});advanceTour(3,4,id);}
         state.usage.push({at:Date.now(),type:job.type,config:job.config,chars:job.input.length});
       }else{
@@ -296,6 +298,7 @@ function cloudPoll(id){
           s.writeError=result.error||'写作中断，可重新生成。';
           if(result.savedText){s.text=result.savedText;s.title=result.title||s.title;}
         }
+        if(job.type==='cover')s.coverError=result.error||'封面生成失败，可重新生成。';
         if(result.retryable){
           const failed={...job,completed:result.completed};
           if(job.type==='voice' && job.chapter!==undefined)(s.failedChapters??={})[job.chapter]=failed;
@@ -318,6 +321,7 @@ function cloudPoll(id){
       const missingRemote=e.status===404&&job.actor&&job.actor!==cloudAdult;
       if(!cloudConflict&&(missingRemote||[400,403,409,413,422,429].includes(e.status))){
         if(job.type==='write')story(id).writeError=e.message;
+        if(job.type==='cover')story(id).coverError=e.message;
         delete state.jobs[id];save();if(page==='edit'||page==='create')render();
         if([403,409,422].includes(e.status))await refreshServices().catch(()=>{});
       }
@@ -332,6 +336,7 @@ function cloudPoll(id){
 async function cloudPreview(s,style){
   const c=configsFor('voice').find(c=>c.preferred)||configsFor('voice')[0];
   const text=(s.text.match(/^.{1,64}?[。！？]/u)?.[0]||[...s.text].slice(0,48).join('')).trim();if(!text){notify('先写一句故事。');return;}
+  if(!voiceChoices().some(([id])=>id===style)){render();notify('请从当前配音服务的音色中重新选择。');return;}
   const result=await dialogJob('正在准备试听',{kind:'voice',provider:c.provider,config:c.managed?c.id:'',model:'',style,input:text});
   if(result)playTake({id:result.id,title:'试听一句',text,voice:style,duration:result.duration},s.cover);
 }
@@ -370,6 +375,19 @@ on('retry-write',()=>retryDraft(story(routeId)?.failedWrite));
 on('archive-family',async()=>{
   await flushCloud();
   const link=document.createElement('a');link.href='/api/family/archive';link.download='family-stories.tar';link.click();
+});
+on('generate-cover',()=>{
+  const s=story(routeId);if(!storeForm())return;
+  withService('cover',()=>{
+    const service=configsFor('cover').find(c=>c.preferred)||configsFor('cover')[0];
+    const prompt='《'+s.title+'》\n'+(s.idea===s.title?'':s.idea+'\n')+s.text.slice(0,320);
+    dialog('生成故事封面',area('description','封面画面描述',prompt.slice(0,2000),5)+
+      '<p class="hint">将这段描述发送给 '+html(service.name)+'（'+html(service.model)+'），生成一张图片并设为本书封面。服务商按图片生成计费。</p>',submitBtn('生成并使用'),d=>{
+      const input=d.get('description').trim();
+      if(!input||input.length>2000)throw Error('请填写 1 到 2000 个字符的画面描述。');
+      accepted();beginJob(s,'cover','',{title:s.title,input});
+    });
+  });
 });
 on('erase-family',()=>dialog('永久删除整个家庭','<p>故事、录音、封面、成员和密钥都将删除。需要保留的内容请先导出。</p>'+input('confirm','请输入「删除整个家庭」'),submitBtn('永久删除'),async d=>{
   const confirm=d.get('confirm');if(confirm!=='删除整个家庭')throw Error('确认文字不匹配。');
