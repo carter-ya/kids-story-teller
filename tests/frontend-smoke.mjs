@@ -134,7 +134,9 @@ try {
     await click('[data-act=jump-draft]');await until(atLatest,'resumed automatic scrolling');
     await captureDesign('live-writing');
     assert.equal(await js("window.seenStoryStream===true"),true);
-    fixture.finishDraft();await exists('[name=chapter]');
+    await js('scrollTo(0,300)');await exists('[data-act=jump-draft]:not([hidden])');
+    fixture.finishDraft();await exists('[data-act=finish-reading]:not([hidden])');
+    await click('[data-act=finish-reading]');await exists('[name=chapter]');
     assert.equal(await js("document.querySelector('[name=title]').value"),'嘟嘟的小城巡游');
     assert.equal(await js("document.querySelectorAll('#pick-chapter-options [role=option]').length"),24);
     const bookId=await js("routeId"),original=await js("story(routeId).text");

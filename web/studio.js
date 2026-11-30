@@ -69,6 +69,7 @@ on('jump-draft',()=>{
   reader.dataset.follow='true';reader.querySelector('[data-act=jump-draft]').hidden=true;
   followOutput(reader);
 });
+on('finish-reading',()=>{render();scrollTo(0,0)});
 function showJobProgress(id,job,view){
   readingProgress.set(job,view);
   if(page==='create'){
