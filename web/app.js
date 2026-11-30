@@ -103,7 +103,7 @@ function render(){
     if(job && $('#job-reader')){
       updateReader(story(routeId),job,readingProgress.get(job));
       const reader=$('#job-reader');requestAnimationFrame(()=>{if(reader.isConnected)followOutput(reader)});
-    }else revealChapter();
+    }else{revealChapter();if($('.editor-voice'))updateRecordButton(story(routeId));}
   }
   updateMini?.();if(page==='player')syncPlayer();
 }
@@ -114,13 +114,13 @@ function listed(){
   if(!signedIn)return SAMPLES;
   const books=state.stories.filter(s=>s.published?.kids.includes(state.kid)&&!s.archived).map(s=>{
     const tracks=publishedIds(s).map(id=>s.recordings.find(r=>r.id===id)).filter(Boolean).map(r=>({
-      recording:r.id,chapterTitle:r.chapter===undefined?'':r.title,text:r.text,duration:r.duration,
+      cover:cover(r.cover||s.published.cover),recording:r.id,chapterTitle:r.chapter===undefined?'':r.title,text:r.text,duration:r.duration,
       audio:r.cloud?'/api/audio/'+encodeURIComponent(r.id):undefined,voice:r.voice
     }));
     if(!tracks.length)return null;
     const playedAt=r=>state.progress[keyFor({id:s.id,recording:r.recording})]?.at||0;
     const recent=tracks.reduce((a,b)=>playedAt(b)>playedAt(a)?b:a);
-    return {id:s.id,title:s.published.title||s.title,cover:cover(s.published.cover),theme:s.series||'家庭原创',tracks,...recent};
+    return {id:s.id,title:s.published.title||s.title,theme:s.series||'家庭原创',tracks,...recent,cover:cover(s.published.cover)};
   });
   return [...books.filter(Boolean),...SAMPLES];
 }

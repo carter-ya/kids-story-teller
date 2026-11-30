@@ -1,12 +1,15 @@
 import {admin,json,readJson,requireValue} from './common.mjs';
 import {owner,accountList} from './accounts.mjs';
-import {shelf} from './family.mjs';
+import {publishedIds,shelf} from './family.mjs';
 
 export const coverKey=(family,id)=>family+'/covers/'+id+'.webp';
 export function validateCover(data){
   requireValue(data.length<=1000000,413,'封面最多 1 MB。');
   const tag=(a,b)=>String.fromCharCode(...data.slice(a,b));
   requireValue(data.length>=20&&tag(0,4)==='RIFF'&&tag(8,12)==='WEBP'&&['VP8 ','VP8L','VP8X'].includes(tag(12,16)),400,'无效的 WebP 图片。');
+}
+function publishedCover(story,name){
+  return story.published?.cover===name||story.recordings.some(r=>r.cover===name&&publishedIds(story).includes(r.id));
 }
 export async function coverAsset(req,env,session,id){
   const family=session.family;
@@ -31,7 +34,7 @@ export async function coverAsset(req,env,session,id){
   requireValue(req.method==='GET'&&id,405,'不支持此方法。');
   if(session.kid){
     const {state}=await shelf(env,family);
-    requireValue(state?.people.some(p=>p.id===session.kid&&p.kind==='孩子')&&state.stories.some(s=>!s.archived&&s.published?.cover==='cover-'+id&&s.published.kids.includes(session.kid)),404,'找不到封面。');
+    requireValue(state?.people.some(p=>p.id===session.kid&&p.kind==='孩子')&&state.stories.some(s=>!s.archived&&s.published?.kids.includes(session.kid)&&publishedCover(s,'cover-'+id)),404,'找不到封面。');
   }
   const file=await env.FILES.get(coverKey(family,id));requireValue(file,404,'找不到封面。');
   return new Response(file.body,{headers:{'Content-Type':'image/webp','Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff'}});
@@ -90,7 +93,7 @@ export async function collectAssets(env){
   const old=(await env.DB.prepare('SELECT * FROM covers WHERE touched<unixepoch()-86400 ORDER BY touched LIMIT 20').all()).results;
   for(const c of old){
     const row=await shelf(env,c.family),name='cover-'+c.id;
-    if(row.state?.stories.some(s=>s.cover===name||s.published?.cover===name)||Object.values(row.state?.jobs||{}).some(j=>j.type==='cover'&&j.request===c.id)){
+    if(row.state?.stories.some(s=>s.cover===name||Object.values(s.chapterCovers||{}).some(art=>art?.id===name)||publishedCover(s,name))||Object.values(row.state?.jobs||{}).some(j=>j.type==='cover'&&j.request===c.id)){
       await env.DB.prepare('UPDATE covers SET touched=unixepoch() WHERE family=? AND id=?').bind(c.family,c.id).run();continue;
     }
     const claimed=await env.DB.prepare('DELETE FROM covers WHERE family=? AND id=? AND EXISTS(SELECT 1 FROM families WHERE id=? AND revision=?)').bind(c.family,c.id,c.family,row.revision).run();

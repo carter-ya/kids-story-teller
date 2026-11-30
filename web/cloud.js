@@ -1,7 +1,7 @@
 // The static preview keeps its own local household. Worker sessions always start from the server.
 let cloud=false,cloudRevision=0,cloudFamily=null,cloudDirty=false,cloudFlight=null,cloudTimer,cloudConflict=false,cloudMedia=0;
 let cloudEpoch=0,cloudAdult=null,cloudAccounts=[],cloudServices=[];
-let turnstileSiteKey;
+let turnstileSiteKey,cloudVoices={};
 let shelfWrites=Promise.resolve();
 function serializeShelfWrite(action){
   const write=shelfWrites.then(action);shelfWrites=write.catch(()=>{});return write;
@@ -18,7 +18,7 @@ async function cloudBoot(){
   if(r.status===404||(r.ok&&r.headers.get('content-type')?.includes('text/html')))return false;
   if(!r.ok)throw Error('家庭书架暂时不可用，请刷新重试。');
   const session=await r.json();if(session.cloud!==true)throw Error('无法识别家庭服务。');
-  turnstileSiteKey=session.turnstileSiteKey;
+  turnstileSiteKey=session.turnstileSiteKey;cloudVoices=session.voices||{};
   cloud=true;selectLoadingPage({member:Boolean(session.family),known:true,kid:session.kid});
   try{await enterCloud(session);}catch(e){
     if(![401,403].includes(e.status))throw e;
@@ -227,8 +227,8 @@ function cloudBegin(s,type,style,take){
   if(input.length>(type==='voice'?4000:2000)){notify(type==='voice'?'请将本篇拆成 4000 字以内的章节。':'请将故事想法缩短至 2000 字以内。');return;}
   if(type==='voice'&&!voiceChoices().some(([id])=>id===style)){render();notify('请从当前配音服务的音色中重新选择。');return;}
   const request=type==='cover'?crypto.randomUUID():uid()+uid();
-  state.jobs[s.id]={request,actor:cloudAdult,type,voice:style||'',input,chapter:take?.chapter,title:take?.title??s.title,provider:c.provider,model:c.model,config:c.id,managed:c.managed||false,listener:state.kid};
-  markCloud();go('edit',s.id);cloudPoll(s.id);
+  state.jobs[s.id]={request,actor:cloudAdult,type,voice:style||'',input,chapter:take?.chapter,coverChapter:take?.coverChapter,title:take?.title??s.title,provider:c.provider,model:c.model,config:c.id,managed:c.managed||false,listener:state.kid};
+  markCloud();if(type==='write')go('edit',s.id);else refreshMedia(s);cloudPoll(s.id);
 }
 // Return the terminal snapshot, or fall back to an authenticated status read
 // when the short-lived stream closes or a gateway does not support SSE.
@@ -290,7 +290,7 @@ function cloudPoll(id){
           if(result.title)s.title=result.title;
           delete s.failedWrite;delete s.writeError;
         }
-        else if(job.type==='cover'){s.cover=result.cover;delete s.coverError;}
+        else if(job.type==='cover')setCover(s,job.coverChapter,result.cover,'generated');
         else{s.recordings.unshift({id:result.id,cloud:true,chapter:job.chapter,title:job.title,text:job.input,voice:job.voice,provider:job.provider,bytes:result.bytes,duration:result.duration});advanceTour(3,4,id);}
         state.usage.push({at:Date.now(),type:job.type,config:job.config,chars:job.input.length});
       }else{
@@ -298,9 +298,9 @@ function cloudPoll(id){
           s.writeError=result.error||'写作中断，可重新生成。';
           if(result.savedText){s.text=result.savedText;s.title=result.title||s.title;}
         }
-        if(job.type==='cover')s.coverError=result.error||'封面生成失败，可重新生成。';
-        if(result.retryable){
-          const failed={...job,completed:result.completed};
+        if(job.type==='cover')coverError(s,job.coverChapter,result.error||'封面生成失败，可重新生成。');
+        if(result.retryable||job.type==='voice'){
+          const failed={...job,error:result.error,retryable:result.retryable,completed:result.completed};
           if(job.type==='voice' && job.chapter!==undefined)(s.failedChapters??={})[job.chapter]=failed;
           else s[job.type==='voice'?'failedVoice':'failedWrite']=failed;
         }
@@ -313,7 +313,8 @@ function cloudPoll(id){
         $('[data-act=jump-draft]').hidden=true;
         $('[data-reader-leave]').hidden=true;
         $('[data-act=finish-reading]').hidden=false;
-      }else if(page==='create'||(page==='edit'&&routeId===id)){
+      }else if(page==='edit'&&routeId===id&&job.type!=='write')refreshMedia(s);
+      else if(page==='create'||(page==='edit'&&routeId===id)){
         render();if(page==='edit')scrollTo(0,0);
       }
     }catch(e){
@@ -321,8 +322,12 @@ function cloudPoll(id){
       const missingRemote=e.status===404&&job.actor&&job.actor!==cloudAdult;
       if(!cloudConflict&&(missingRemote||[400,403,409,413,422,429].includes(e.status))){
         if(job.type==='write')story(id).writeError=e.message;
-        if(job.type==='cover')story(id).coverError=e.message;
-        delete state.jobs[id];save();if(page==='edit'||page==='create')render();
+        if(job.type==='cover')coverError(story(id),job.coverChapter,e.message);
+        if(job.type==='voice'){
+          const failed={...job,retryable:false,error:e.message};
+          if(job.chapter===undefined)story(id).failedVoice=failed;else (story(id).failedChapters??={})[job.chapter]=failed;
+        }
+        delete state.jobs[id];save();if(page==='edit'&&routeId===id&&job.type!=='write')refreshMedia(story(id));else if(page==='edit'||page==='create')render();
         if([403,409,422].includes(e.status))await refreshServices().catch(()=>{});
       }
       else if(!cloudConflict){
@@ -364,10 +369,10 @@ function playTake(r,art){
 
 function retryDraft(failed){
   const s=story(routeId);
-  if(!failed||failed.actor!==cloudAdult)return;
+  if(!failed||failed.actor!==cloudAdult||state.jobs[s.id])return;
   const action=failed.type==='write'?'写作':'配音';
   confirmAction('继续上次的'+action+'？','已完成的部分会复用，服务商将对后续生成计费。','继续'+action,()=>{
-    state.jobs[s.id]={...failed,attempt:uid()+uid()};save();render();cloudPoll(s.id);
+    state.jobs[s.id]={...failed,attempt:uid()+uid()};save();if(failed.type==='write')render();else refreshMedia(s);cloudPoll(s.id);
   });
 }
 on('retry-voice',()=>retryDraft(failedVoiceFor(story(routeId),editingChapter?.index)));
@@ -376,16 +381,17 @@ on('archive-family',async()=>{
   await flushCloud();
   const link=document.createElement('a');link.href='/api/family/archive';link.download='family-stories.tar';link.click();
 });
-on('generate-cover',()=>{
-  const s=story(routeId);if(!storeForm())return;
+on('generate-cover',scope=>{
+  const s=story(routeId),ch=scope==='chapter'?editingChapter:null;if(!storeForm()||state.jobs[s.id])return;
+  accepted();
   withService('cover',()=>{
     const service=configsFor('cover').find(c=>c.preferred)||configsFor('cover')[0];
-    const prompt='《'+s.title+'》\n'+(s.idea===s.title?'':s.idea+'\n')+s.text.slice(0,320);
-    dialog('生成故事封面',area('description','封面画面描述',prompt.slice(0,2000),5)+
-      '<p class="hint">将这段描述发送给 '+html(service.name)+'（'+html(service.model)+'），生成一张图片并设为本书封面。服务商按图片生成计费。</p>',submitBtn('生成并使用'),d=>{
+    const prompt='《'+s.title+'》\n'+(ch?ch.title+'\n'+ch.text.slice(0,320):(s.idea===s.title?'':s.idea+'\n')+s.text.slice(0,320));
+    dialog(ch?'生成章节封面':'生成书封',area('description','封面画面描述',prompt.slice(0,2000),5)+
+      '<p class="hint">将这段描述发送给 '+html(service.name)+'（'+html(service.model)+'），生成一张图片并设为'+(ch?'本章':'本书')+'封面。服务商按图片生成计费。</p>',submitBtn('生成并使用'),d=>{
       const input=d.get('description').trim();
       if(!input||input.length>2000)throw Error('请填写 1 到 2000 个字符的画面描述。');
-      accepted();beginJob(s,'cover','',{title:s.title,input});
+      accepted();beginJob(s,'cover','',{title:ch?.title||s.title,coverChapter:ch?.key,input});
     });
   });
 });
@@ -397,7 +403,7 @@ on('erase-family',()=>dialog('永久删除整个家庭','<p>故事、录音、�
 document.addEventListener('change',async event=>{
   const field=event.target;if(field.id!=='cover-upload')return;
   const file=field.files?.[0],s=story(routeId),epoch=cloudEpoch;if(!file||!s)return;
-  field.disabled=true;
+  const key=field.dataset.chapter;field.disabled=true;
   try{
     if(file.size>12000000)throw Error('请选择小于 12 MB 的图片。');
     const bitmap=await createImageBitmap(file);
@@ -406,10 +412,11 @@ document.addEventListener('change',async event=>{
     canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',0.82));
     if(!blob||blob.type!=='image/webp')throw Error('此浏览器无法保存 WebP 封面。');
-    if(epoch!==cloudEpoch)return;
+    if(epoch!==cloudEpoch||!field.isConnected)return;
     const r=await fetch('/api/covers',{method:'POST',headers:{'Content-Type':'image/webp','X-Story-Family':cloudFamily},body:blob});
     const data=await r.json();if(!r.ok)throw Error(data.error);
     if(epoch!==cloudEpoch||story(s.id)!==s)return;
-    s.cover=data.cover;cloudMedia+=data.bytes;markCloud();await flushCloud();render();notify('封面已保存。');
+    cloudMedia+=data.bytes;if(!field.isConnected)return;
+    setCover(s,key,data.cover,'uploaded');accepted();markCloud();refreshMedia(s);await flushCloud();notify('封面已保存。');
   }catch(e){notify(e.message);}finally{field.disabled=false;}
 });

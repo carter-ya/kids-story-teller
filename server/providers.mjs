@@ -7,8 +7,23 @@ const voiceStyles={
   '温柔晚安':{openai:'marin',deepseek:'stella',direction:'声音柔和而清晰，略慢。段落间留出呼吸，结尾轻轻收声。'},
   '轻快晨读':{openai:'cedar',deepseek:'tide',direction:'声音亲切明亮，保持平稳。对白稍有变化，不夸张，不突然提高音量。'}
 };
-const openaiVoices=['alloy','ash','ballad','coral','echo','sage','shimmer','verse'];
-export const hasStyle=(style,provider)=>Object.hasOwn(voiceStyles,style)||(provider==='openai'&&openaiVoices.includes(style));
+const openaiDirections={
+  alloy:'咬字清楚，节奏均匀，像自然地讲述见闻。',
+  ash:'语调沉稳，句间略作停顿，让线索慢慢展开。',
+  ballad:'语速舒缓，句尾留白，读出童谣的韵律。',
+  coral:'语气明快，问句轻轻上扬，突出角色的好奇。',
+  echo:'声音集中，重读动作词，带出冒险的紧张感。',
+  sage:'语气从容，重读关键词，适合解释新事物。',
+  shimmer:'声调轻盈，带一点惊喜，适合童话场景。',
+  verse:'对白起伏鲜明，用节奏区分不同角色。'
+};
+export function narratorChoices(provider){
+  const presets=Object.entries(voiceStyles).map(([id,preset],i)=>({
+    id,name:preset[provider],description:provider==='openai'?preset.direction:i===0?'女声，跟随原文标点停顿。':'男声，跟随原文标点停顿。'
+  }));
+  return provider==='openai'?presets.concat(Object.entries(openaiDirections).map(([id,description])=>({id,name:id,description}))):presets;
+}
+export const hasStyle=(style,provider)=>Object.hasOwn(voiceStyles,style)||(provider==='openai'&&Object.hasOwn(openaiDirections,style));
 export function sections(text,limit=340){
   const parts=[];let current='';
   for(const phrase of text.match(/[^。！？!?；;\n]+[。！？!?；;\n]*|[。！？!?；;\n]+/gu)||[]){
@@ -33,7 +48,7 @@ function checkProviderStatus(status){
 }
 async function synthesize(provider,key,style,text,append,connect,base){
   requireValue(hasStyle(style,provider),400,'所选服务不支持这个声音。');
-  const preset=voiceStyles[style]||{openai:style,direction:'语气亲切，清晰自然，段落间稍作停顿。'},isOpenAI=provider==='openai';
+  const preset=voiceStyles[style]||{openai:style,direction:openaiDirections[style]},isOpenAI=provider==='openai';
   const url=(base||'https://api.'+provider+'.com/v1')+(isOpenAI?'/realtime?model='+realtime:'/tools/tts?format=pcm&voice_id='+preset.deepseek);
   const res=await connect(url,{headers:{Upgrade:'websocket',Authorization:'Bearer '+key},redirect:'manual',signal:AbortSignal.timeout(20000)});
   checkProviderStatus(res.status);const ws=res.webSocket;if(!ws)throw voiceFailure();
