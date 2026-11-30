@@ -118,7 +118,7 @@ try {
     await click('#new-story [type=submit]');await fill('[name=key]','browser-fixture-only');await click('#dialog-actions [type=submit]');
     const seesDraft=()=>js("document.querySelector('[data-reader-draft]')?.textContent.includes('嘟嘟打开车灯')");
     await until(seesDraft,'live chapter text before completion');
-    assert.match(await js("document.querySelector('[data-reader-saved]').textContent"),/第2章 第2站/);
+    assert.match(await js("document.querySelector('[data-reader-pages]').textContent"),/第2章 第2站/);
     const atLatest=()=>js("document.querySelector('[data-reader-end]').getBoundingClientRect().bottom<=innerHeight && scrollY>0");
     await until(atLatest,'automatic scroll to the active chapter');
     await reload();await until(seesDraft,'restored live chapter');await until(atLatest,'follow after reload');
@@ -135,18 +135,36 @@ try {
     await captureDesign('live-writing');
     assert.equal(await js("window.seenStoryStream===true"),true);
     await js('scrollTo(0,300)');await exists('[data-act=jump-draft]:not([hidden])');
-    fixture.finishDraft();await exists('[data-act=finish-reading]:not([hidden])');
-    await click('[data-act=finish-reading]');await exists('[name=chapter]');
+    await js("window.liveChapter=document.querySelector('[data-reader-draft]').parentElement");
+    fixture.finishDraft();
+    await until(()=>js("document.querySelector('[data-reader-status]').textContent.includes('调整')"),'chapter revision');
+    assert.equal(await js("liveChapter.querySelector('[data-reader-draft]').textContent.endsWith('它看见了星星。')"),true);
+    fixture.finishRevision();await exists('[data-act=finish-reading]:not([hidden])');
+    assert.equal(await js("document.querySelectorAll('[data-reader-pages]>section').length"),24);
+    assert.equal(await js("liveChapter===document.querySelector('[data-reader-pages]').children[2] && liveChapter.querySelector('[data-reader-saved]').textContent.startsWith('修改后，嘟嘟继续巡游。')"),true);
+    await click('[data-act=finish-reading]');await exists('.chapter-list');
     assert.equal(await js("document.querySelector('[name=title]').value"),'嘟嘟的小城巡游');
-    assert.equal(await js("document.querySelectorAll('#pick-chapter-options [role=option]').length"),24);
+    assert.equal(await js("document.querySelectorAll('.chapter-list button').length"),24);
+    await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+    assert.ok(await js(`(()=>{
+      const rect=s=>document.querySelector(s).getBoundingClientRect();
+      const list=document.querySelector('.chapter-list'),text=rect('[name=text]'),voice=rect('.editor-voice');
+      return list.scrollHeight>list.clientHeight && rect('.chapter-nav').right<text.left &&
+        text.right<voice.left && text.width>voice.width*2 && text.height>=400;
+    })()`));
+    await pressAt('[data-act=select-chapter][data-id="23"]');
+    assert.ok(await js("document.querySelector('.chapter-list').scrollTop>0 && document.querySelector('.chapter-list [aria-current]').dataset.id==='23'"));
+    await send('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:true});
+    assert.ok(await js("document.documentElement.scrollWidth<=innerWidth && document.querySelector('.chapter-nav').getBoundingClientRect().right<=document.querySelector('[name=text]').getBoundingClientRect().left"));
+    await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     const bookId=await js("routeId"),original=await js("story(routeId).text");
-    await click('[aria-controls=pick-chapter-options]');await click('#pick-chapter-options [data-value="1"]');
+    await click('[data-act=select-chapter][data-id="1"]');
     const second=await js("document.querySelector('[name=text]').value");
     assert.equal(second,await js("manuscriptChapters(story(routeId).text)[1].text"));
     assert.ok(second.length<4000 && !second.includes('第3章'));
     await fill('[name=text]','小兔在第二站下车。');
     assert.equal(await js("story(routeId).text"),original.replace('第2章 第2站\n\n'+second,'第2章 第2站\n\n小兔在第二站下车。'));
-    await js('flushCloud()');await reload();await exists('[name=chapter]');
+    await js('flushCloud()');await reload();await exists('.chapter-list');
     assert.equal(await js("document.querySelector('[name=text]').value"),'小兔在第二站下车。');
     await captureDesign('chapter-recording');
     await click('[data-nav=family]');await click('[data-act=family-tab][data-id=services]');
@@ -238,10 +256,10 @@ try {
   await exists('.storybook-player');assert.equal(await js('state.tourV2.step'),0);
   await click('[data-nav=create]');await click('[data-act=mode]');
   await fill('[name=title]','雨夜来信');await fill('[name=body]','第1章 邮局\n\n小狐狸收到了信。\n\n第2章 到家\n\n小兔轻轻敲门。');
-  await click('#new-story [type=submit]');await exists('[name=chapter]');
+  await click('#new-story [type=submit]');await exists('.chapter-list');
   const bookId=await js('routeId'),recordings=[];
   for(const [index,body] of ['小狐狸收到了信。','小兔轻轻敲门。'].entries()){
-    await click('[aria-controls=pick-chapter-options]');await click('#pick-chapter-options [data-value="'+index+'"]');
+    await click('[data-act=select-chapter][data-id="'+index+'"]');
     assert.equal(await js("document.querySelector('[name=text]').value"),body);
     await click('[data-act=record]');await click('#dialog-actions [type=submit]');
     await exists('[data-reader-saved]');assert.equal(await js("document.querySelector('[data-reader-saved]').textContent"),body);

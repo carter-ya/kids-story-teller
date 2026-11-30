@@ -131,5 +131,6 @@ test('slow streamed drafting and revision leave a bounded number of preview writ
   },null,async(phase,text)=>{if(text)counts[phase]++});
   assert.equal(calls,2);
   assert.equal(result.text,'小兔慢慢走回家了'.repeat(115));
-  for(const count of Object.values(counts))assert.ok(count>=3&&count<=15);
+  assert.ok(counts.drafting>=3&&counts.drafting<=15);
+  assert.equal(counts.revising,1);
 });

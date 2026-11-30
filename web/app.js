@@ -98,6 +98,13 @@ function render(){
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('current',b.dataset.nav===(page==='edit'?'create':page==='services'?'family':page==='player'?'shelf':page)));
   $('#profile').innerHTML='<span class="avatar" aria-hidden="true">'+icon('rabbit',27)+'</span>'+html(child()?.name||'选择听众');
   $('#app').innerHTML=pages.get(page)();
+  if(page==='edit'){
+    const job=state.jobs[routeId];
+    if(job && $('#job-reader')){
+      updateReader(story(routeId),job,readingProgress.get(job));
+      const reader=$('#job-reader');requestAnimationFrame(()=>{if(reader.isConnected)followOutput(reader)});
+    }else revealChapter();
+  }
   updateMini?.();if(page==='player')syncPlayer();
 }
 function publishedIds(s){

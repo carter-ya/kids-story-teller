@@ -6,10 +6,11 @@ import {Miniflare,Response as FixtureResponse,WebSocketPair,convertV4MiniflareOp
 
 export async function emailBrowserFixture(){
   const inbox=new Map(),narrated=[];
-  let growDraft,advanceDraft,finishDraft;
+  let growDraft,advanceDraft,finishDraft,finishRevision;
   const moreLines=new Promise(resolve=>{growDraft=resolve;});
   const nextParagraph=new Promise(resolve=>{advanceDraft=resolve;});
   const chapterEnd=new Promise(resolve=>{finishDraft=resolve;});
+  const revisedChapter=new Promise(resolve=>{finishRevision=resolve;});
   const app={
     name:'app',modules:readdirSync('server').filter(f=>f.endsWith('.mjs')).sort((a,b)=>Number(b==='worker.mjs')-Number(a==='worker.mjs'))
       .map(f=>({type:'ESModule',path:'server/'+f})),compatibilityDate:'2026-08-01',
@@ -46,6 +47,10 @@ export async function emailBrowserFixture(){
       if(request.url==='https://api.openai.com/v1/chat/completions'){
         const {messages,stream}=await request.json();
         if(stream && messages.at(-1).content.includes('现在写第 3 章')){
+          if(messages.at(-1).content.includes('上一稿实际为')){
+            await revisedChapter;
+            return Response.json({choices:[{finish_reason:'stop',message:{content:'修改后，嘟嘟继续巡游。'+'街旁的灯亮了。'.repeat(145)}}]});
+          }
           const encoder=new TextEncoder();
           const body=new ReadableStream({async start(controller){
             const send=(text,finish=null)=>controller.enqueue(encoder.encode('data: '+JSON.stringify({choices:[{delta:{content:text},finish_reason:finish}]})+'\n\n'));
@@ -55,7 +60,7 @@ export async function emailBrowserFixture(){
             await nextParagraph;
             send('小兔跳上车。');
             await chapterEnd;
-            send('嘟嘟轻轻转动车轮。'.repeat(100),'stop');
+            send('它看见了星星。','stop');
             controller.enqueue(encoder.encode('data: [DONE]\n\n'));controller.close();
           }});
           return new Response(body,{headers:{'Content-Type':'text/event-stream'}});
@@ -81,8 +86,8 @@ export async function emailBrowserFixture(){
         }
       }
     }
-    return {url:(await mf.ready).href,narrated,growDraft,advanceDraft,finishDraft,code:email=>inbox.get(email),
+    return {url:(await mf.ready).href,narrated,growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
       advanceCooldown:()=>db.prepare("UPDATE email_send_limits SET expires=0 WHERE bucket LIKE 'cooldown:%'").run(),
-      close:()=>{growDraft();advanceDraft();finishDraft();return mf.dispose();}};
+      close:()=>{growDraft();advanceDraft();finishDraft();finishRevision();return mf.dispose();}};
   }catch(error){await mf.dispose();throw error;}
 }

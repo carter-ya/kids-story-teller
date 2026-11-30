@@ -62,9 +62,9 @@ export async function writeStep(job, complete) {
   const context = chapter ? '\n书名：' + job.story_title + '\n全书大纲：' + JSON.stringify(chapters) +
     '\n现在写第 ' + (job.completed + 1) + ' 章《' + chapter.title + '》。\n上章结尾：' + (job.result.slice(-450) || '全书开篇') : '';
   const length = target ? '本次正文目标约 ' + target.units + ' 个朗读字（英文单词按一个字计），用具体行动和对话展开情节。' : '根据家长要求安排篇幅，未指定时写一篇完整短故事。';
-  let feedback = '';
+  let feedback = '', previousText = '';
   for (let attempt = 0; attempt < 2; attempt++) {
-    const raw = await complete(directions + shape + length, context + feedback, attempt ? 'revising' : 'drafting');
+    const raw = await complete(directions + shape + length, context + feedback, attempt ? 'revising' : 'drafting', previousText);
     const story = chapter ? {text:raw} : readObject(raw);
     if ((!chapter && !validTitle(story?.title)) || typeof story?.text !== 'string' || !story.text.trim()) throw invalid();
     const text = story.text.trim();
@@ -72,6 +72,7 @@ export async function writeStep(job, complete) {
     if (!target || (size >= Math.floor(target.units * 0.85) && size <= Math.ceil(target.units * 1.15) && text.length <= Math.min(4000, Math.floor(60000 / target.count) - 64))) {
       return chapter ? {text} : {title:story.title.trim(), text};
     }
+    previousText = text;
     feedback = '\n上一稿实际为 ' + size + ' 个朗读字。请根据原稿调整场景和对话，重新输出完整正文，靠近 ' + target.units + ' 字。\n原稿：' + text;
   }
   throw new ApiError(502, '模型连续两次未达到本段目标篇幅，请重试。');

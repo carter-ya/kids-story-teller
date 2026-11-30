@@ -94,9 +94,9 @@ export async function narrate(job,key,connect=fetch,checkpoint=null){
 }
 export async function writeStory(job,key,connect=fetch,beforeCall=null,onPreview=null){
   const url=job.endpoint?job.endpoint+'/chat/completions':job.provider==='openai'?'https://api.openai.com/v1/chat/completions':'https://api.deepseek.com/chat/completions';
-  return writeStep(job, async (instructions, context = '', phase) => {
+  return writeStep(job, async (instructions, context = '', phase, previousText = '') => {
     const stream=!!onPreview && (phase==='drafting'||phase==='revising');
-    if(onPreview && phase)await onPreview(phase,'');
+    if(onPreview && phase)await onPreview(phase,previousText);
     const messages = [{role:'system',content:instructions}];
     if(job.age || job.avoid) messages.push({role:'user',content:'听众年龄段：'+(job.age||'不限')+'。请避开：'+(job.avoid||'无')+'。'});
     messages.push({role:'user',content:job.input});
@@ -116,6 +116,8 @@ export async function writeStory(job,key,connect=fetch,beforeCall=null,onPreview
     }
     checkProviderStatus(r.status);requireValue(r.ok,502,'写作服务未完成，请检查模型和额度。');
     if(stream && r.headers.get('content-type')?.includes('text/event-stream')){
+      // Keep the first manuscript visible while its replacement is being validated.
+      if(phase==='revising')return readCompletionStream(r,()=>{});
       let lastWrite=-Infinity,writes=0,previous='';
       return readCompletionStream(r,async raw=>{
         // Drafting and revising share a queue invocation. Budget D1 writes

@@ -23,31 +23,52 @@ function progressLabel(job,view){
   const labels={intent:'正在确认朗读时长',outline:'正在构思书名和章节',revising:'正在调整本段篇幅'};
   return count+(labels[view.phase]||(view.chapters?'正在写第 '+(view.completed+1)+' 章':'正在写正文'));
 }
-function readerContent(s,job,view){
-  const heading=view?.currentChapter?'第 '+(view.completed+1)+' 章　'+view.currentChapter:'';
-  return {
-    title:view?.title||job.title||s.title,
-    status:progressLabel(job,view),
-    saved:job.type==='voice'?(job.input??s.text):(view?.savedText??s.text),
-    heading,
-    draft:view?.draft||'',
-    showDraft:job.type==='write' && !!(heading||view?.draft),
-    canLeave:cloud && !!view && !view.reconnecting
-  };
-}
-function jobReader(s,job){
-  const v=readerContent(s,job,readingProgress.get(job));
-  if(job.type==='write')requestAnimationFrame(()=>followOutput(document.getElementById('job-reader')));
+function jobReader(job){
   return `<div class="wrap section-page live-reader" id="job-reader" data-follow="${job.type==='write'}">
     <div class="actions">${act('create','回稿架','light')}</div>
-    <article class="card reader-paper"><h1 data-reader-title>${html(v.title)}</h1>
-    <div class="reader-tools"><p role="status" data-reader-status>${html(v.status)}</p>
-    <small data-reader-leave ${v.canLeave?'':'hidden'}>可以回稿架，任务会在后台继续。</small>
+    <article class="card reader-paper"><h1 data-reader-title></h1>
+    <div class="reader-tools"><p role="status" data-reader-status></p>
+    <small data-reader-leave hidden>可以回稿架，任务会在后台继续。</small>
     <div class="actions"><button type="button" class="light" data-act="jump-draft" hidden>继续跟随最新内容</button><button type="button" class="primary" data-act="finish-reading" hidden>打开稿件</button></div></div>
-    <div class="reader-prose" data-reader-saved>${html(v.saved)}</div>
-    <section data-reader-current ${v.showDraft?'':'hidden'}><small>草稿生成中</small><h2 data-reader-heading>${html(v.heading)}</h2>
-    <div class="reader-prose" data-reader-draft>${html(v.draft)}</div></section>
-    <div data-reader-end></div></article></div>`;
+    <div data-reader-pages></div><div data-reader-end></div></article></div>`;
+}
+function updateReader(s,job,view){
+  const reader=$('#job-reader');
+  const pages=reader.querySelector('[data-reader-pages]');
+  const writing=job.type==='write';
+  const saved=writing?(view?.savedText??s.text):(job.input??s.text);
+  const sections=writing && (view?.chapters || !view)?manuscriptChapters(saved):[];
+  if(saved && !sections.length)sections.push({title:'',text:saved});
+  if(writing && (view?.currentChapter||view?.draft)){
+    const title=view.currentChapter?'第'+(view.completed+1)+'章 '+view.currentChapter:'';
+    sections.push({title,text:view.draft||'',draft:true});
+  }
+  // Chapter order is fixed by the outline. Promote each draft in the same
+  // section so selection and scroll anchoring survive its final snapshot.
+  sections.forEach((chapter,index)=>{
+    let section=pages.children[index];
+    if(!section){
+      section=document.createElement('section');
+      section.innerHTML='<h2></h2><div class="reader-prose"></div>';
+      pages.append(section);
+    }
+    const heading=section.firstElementChild,body=section.lastElementChild;
+    if(heading.textContent!==chapter.title)heading.textContent=chapter.title;
+    heading.hidden=!chapter.title;
+    section.toggleAttribute('data-reader-current',!!chapter.draft);
+    body.toggleAttribute('data-reader-draft',!!chapter.draft);
+    body.toggleAttribute('data-reader-saved',!chapter.draft);
+    const previous=body.textContent;
+    if(previous!==chapter.text){
+      if(chapter.text.startsWith(previous))body.append(chapter.text.slice(previous.length));
+      else body.textContent=chapter.text;
+    }
+  });
+  while(pages.children.length>sections.length)pages.lastElementChild.remove();
+  reader.querySelector('[data-reader-title]').textContent=view?.title||job.title||s.title;
+  reader.querySelector('[data-reader-status]').textContent=progressLabel(job,view);
+  reader.querySelector('[data-reader-leave]').hidden=!(cloud&&view&&!view.reconnecting);
+  if(writing)followOutput(reader);
 }
 function followOutput(reader){
   if(reader?.dataset.follow!=='true')return;
@@ -79,17 +100,7 @@ function showJobProgress(id,job,view){
     if(title && view.title)title.textContent=view.title;
   }
   if(page!=='edit'||routeId!==id||!$('#job-reader'))return;
-  const v=readerContent(story(id),job,view);
-  for(const name of ['title','status','saved','heading','draft']){
-    const el=$('[data-reader-'+name+']');
-    const previous=el.textContent;
-    if(previous===v[name])continue;
-    if(name==='saved' && v.saved.startsWith(previous))el.append(v.saved.slice(previous.length));
-    else el.textContent=v[name];
-  }
-  $('[data-reader-current]').hidden=!v.showDraft;
-  if(job.type==='write')followOutput($('#job-reader'));
-  $('[data-reader-leave]').hidden=!v.canLeave;
+  updateReader(story(id),job,view);
 }
 function schedule(id){
   if(cloud)return cloudPoll(id);
@@ -180,23 +191,24 @@ function narrationTake(s){
 function editor(){
   const s=story(routeId);if(!s)return '<div class="wrap">'+empty('找不到这篇作品','回稿架挑另一篇。',act('create','我的稿架'))+'</div>';
   const job=state.jobs[s.id];
-  if(job)return jobReader(s,job);
+  if(job)return jobReader(job);
   const chapters=manuscriptChapters(s.text);
   const index=Math.min(Number(sessionStorage.getItem('chapter-'+s.id))||0,chapters.length-1);
   editingChapter=chapters[index]?{...chapters[index],index}:null;
   const failed=failedVoiceFor(s,editingChapter?.index);
-  const contents=pick('chapter','章节目录',chapters.map((ch,i)=>[String(i),ch.title]),String(index));
+  const contents=chapters.length?`<nav class="chapter-nav" aria-label="章节目录"><h2>章节目录</h2>
+    <div class="chapter-list">${chapters.map((ch,i)=>`<button type="button" data-act="select-chapter" data-id="${i}" ${i===index?'aria-current="true"':''}>${html(ch.title)}</button>`).join('')}</div></nav>`:'';
   const recordings=s.recordings.filter(r=>r.chapter===editingChapter?.index);
   const earlier=s.recordings.filter(r=>r.chapter!==editingChapter?.index && !chapters[r.chapter]);
   return `<div class="wrap section-page editing-desk">${state.tourV2?.story===s.id?coach(3)+coach(4):''}${act('create','我的稿架','light')}<div class="head"><h1 style="font-size:2.2rem">改稿与录音</h1><span class="pill">${s.archived?'已归档':s.published?'已发布 · 可继续改稿':'草稿'}</span></div>
-  <div class="card"><form id="edit-form">${input('title','标题',s.title)}${contents}${area('text',html(editingChapter?.title||'故事正文'),editingChapter?.text??s.text,10)}
+  <div class="editor-columns">${contents}<div class="card editor-manuscript"><form id="edit-form">${input('title','标题',s.title)}${area('text',html(editingChapter?.title||'故事正文'),editingChapter?.text??s.text,16)}
   <small id="save-state">${cloud?'草稿自动同步到家庭书架':'草稿自动保存于当前浏览器'}</small><details><summary>封面、系列与版本</summary>${pick('cover','封面主题',s.cover?.startsWith('cover-')?[...covers,[s.cover,'我的图片','flower']]:covers,s.cover)}${cloud?'<label>上传自己的封面<input type="file" accept="image/png,image/jpeg,image/webp" id="cover-upload"></label>':''}${input('series','系列',s.series)}
   <div class="check-list">${s.versions.map((v,i)=>act('restore','恢复「'+html(v.title)+'」 · '+new Date(v.at).toLocaleTimeString(),'secondary',String(i))).join('')||'保存版本后可在这里恢复。'}</div></details>
   <p role="status" ${s.writeError?'':'hidden'}>${html(s.writeError)}</p><div class="actions">${submitBtn('保存版本')}${act('rewrite','改写一段','secondary')}${s.failedWrite&&s.failedWrite.actor===cloudAdult?act('retry-write','继续写作（已完成 '+Number(s.failedWrite.completed)+' 章）','primary'):!s.text?act('regen','生成草稿','secondary'):''}</div></form></div>
-  <div class="card"><h2>${editingChapter?html(editingChapter.title)+' · 配音':'给故事配音'}</h2>
+  <aside class="card editor-voice"><h2>${editingChapter?'本章配音':'给故事配音'}</h2>
   ${pick('voice','声音',voices,state.prefs[state.kid]?.voice||voices[0][0])}<div class="actions">${act('short-preview','试听一句')}${act('record',editingChapter?'生成本章朗读':'生成朗读','primary')}</div>
   ${cloud&&failed&&failed.actor===cloudAdult?'<p>上次已保存 '+Number(failed.completed||0)+' 段。</p>'+act('retry-voice','继续生成剩余片段'):''}
-  ${recordingRows(s,recordings)}</div>
+  ${recordingRows(s,recordings)}</aside></div>
   ${earlier.length?'<details class="card"><summary>其他已存录音</summary>'+recordingRows(s,earlier)+'</details>':''}
   <details class="card"><summary>作品管理</summary><div class="actions">${act('sequel','写下一集')}${act('export','导出文本')}${act('archive',s.archived?'移出归档':'归档')}${s.published?act('unpublish','撤回发布'):''}${act('delete-story','删除作品','danger')}</div></details></div>`;
 }
@@ -230,14 +242,24 @@ document.addEventListener('input',e=>{
   if(e.target.closest('#new-story')){const key={title:'import-title',body:'import-body',idea:'story-idea'}[e.target.name];if(key&&!cloud)sessionStorage.setItem(key,e.target.value);}
   if(e.target.closest('#edit-form')&&storeForm())$('#save-state').textContent=cloud?'正在同步草稿…':'已保存草稿';
 });
-document.addEventListener('change',e=>{
-  if(!e.target.closest('#edit-form'))return;
-  if(!storeForm())return;
-  if(e.target.name==='chapter'){
-    sessionStorage.setItem('chapter-'+routeId,e.target.value);
-    render();$('[aria-controls=pick-chapter-options]').focus({preventScroll:true});
-  }
+document.addEventListener('change',e=>{if(e.target.closest('#edit-form'))storeForm()});
+on('select-chapter',index=>{
+  if(index===String(editingChapter?.index)||!storeForm())return;
+  const scroll=$('.chapter-list').scrollTop;
+  sessionStorage.setItem('chapter-'+routeId,index);
+  render();
+  $('.chapter-list').scrollTop=scroll;
+  const active=$('.chapter-list [aria-current]');
+  active.focus({preventScroll:true});
+  revealChapter();
 });
+function revealChapter(){
+  const active=$('.chapter-list [aria-current]');
+  if(!active)return;
+  const list=active.parentElement,box=list.getBoundingClientRect(),item=active.getBoundingClientRect();
+  if(item.top<box.top)list.scrollTop+=item.top-box.top;
+  else if(item.bottom>box.bottom)list.scrollTop+=item.bottom-box.bottom;
+}
 forms.set('edit-form',()=>{if(!storeForm())return;const s=story(routeId);if(!s.title.trim()||!s.text.trim())throw Error('请补全标题与正文。');snapshot(s);render();notify('版本已保存。')});
 on('restore',index=>confirmAction('恢复此版本？','当前稿件会先保存为一个版本。','恢复',()=>{const s=story(routeId),v=s.versions[Number(index)];snapshot(s,v);render()}));
 on('regen',()=>withService('write',()=>beginJob(story(routeId),'write')));
