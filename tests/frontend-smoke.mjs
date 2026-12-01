@@ -197,6 +197,17 @@ try {
         await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
         await send('Emulation.setTouchEmulationEnabled',{enabled:true});
       }
+      const vendor='[aria-controls=pick-vendor-options]';
+      await js(`document.querySelector('${vendor}').scrollIntoView({block:'nearest'})`);
+      const dialogLayout=()=>js(`[scrollY,document.documentElement.scrollHeight,
+        document.querySelector('#dialog').scrollTop,document.querySelector('#dialog').scrollHeight,
+        ...['#dialog','#key-source','#dialog-actions'].map(s=>document.querySelector(s).getBoundingClientRect().top)]`);
+      const before=await dialogLayout();
+      await pressAt(vendor,touch);
+      assert.deepEqual(await dialogLayout(),before);
+      await captureDesign(touch?'provider-menu-mobile':'provider-menu-desktop');
+      await pressAt('#pick-vendor-options [data-value=openai]',touch);
+      assert.equal(await js("document.querySelector('[aria-controls=pick-vendor-options]').getAttribute('aria-expanded')"),'false');
       await pressAt(keyPicker,touch);await pressAt(newKey,touch);
       await checkManualEntry();
       await pressAt(keyPicker,touch);await pressAt(savedKey,touch);

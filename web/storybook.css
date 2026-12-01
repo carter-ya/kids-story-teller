@@ -273,7 +273,6 @@ body:has(#mini:not([hidden])) [data-reader-end]{scroll-margin-bottom:7rem}
 .upload-label{display:grid;font-size:.9rem}.upload-label input{max-width:100%}
 .voice-caption{display:grid;gap:2px;text-align:start;min-width:0}
 .voice-caption small{font-weight:400;line-height:1.4;white-space:normal}
-.editor-voice [role=listbox]{width:max-content;max-width:min(100%,90vw)}
 .media-progress:empty{display:none}
 @media(max-width:540px){.book-heading{gap:8px}.book-art img{width:48px;height:60px}.title-pen{width:30px}.work-menu summary{font-size:.85rem}}
 
