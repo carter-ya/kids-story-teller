@@ -4,7 +4,9 @@ const pick = (() => {
   let open = null;
   function close() {
     if (!open) return;
-    open.querySelector('[role=listbox]').hidden = true;
+    const list = open.querySelector('[role=listbox]');
+    if(list.isConnected)list.hidePopover?.();
+    list.hidden = true;
     const button = open.querySelector('button');
     button.setAttribute('aria-expanded','false');
     button.removeAttribute('aria-activedescendant');
@@ -15,13 +17,40 @@ const pick = (() => {
     const active = rows[Math.max(0, Math.min(index, rows.length-1))];
     rows.forEach(row => row.classList.toggle('active',row===active));
     open.querySelector('button').setAttribute('aria-activedescendant',active.id);
-    active.scrollIntoView({block:'nearest'});
+    const list=active.parentElement,box=list.getBoundingClientRect(),row=active.getBoundingClientRect();
+    if(row.top<box.top)list.scrollTop+=row.top-box.top;
+    else if(row.bottom>box.bottom)list.scrollTop+=row.bottom-box.bottom;
   }
+  function positionList(){
+    if(!open?.isConnected)return;
+    const list=open.querySelector('[role=listbox]'),anchor=open.querySelector('button').getBoundingClientRect();
+    const dialog=open.closest('dialog')?.getBoundingClientRect();
+    const viewport=document.documentElement;
+    if(anchor.bottom<=Math.max(0,dialog?.top??0) || anchor.top>=Math.min(viewport.clientHeight,dialog?.bottom??Infinity)){
+      close();
+      return;
+    }
+    const gap=4,below=viewport.clientHeight-anchor.bottom-gap,above=open.getBoundingClientRect().top-gap;
+    list.style.width=Math.min(anchor.width,viewport.clientWidth)+'px';
+    list.style.left=Math.max(0,Math.min(anchor.left,viewport.clientWidth-list.offsetWidth))+'px';
+    list.style.removeProperty('max-height');
+    const flip=below<list.offsetHeight && above>below;
+    list.style.maxHeight=Math.min(list.offsetHeight,Math.max(0,flip?above:below))+'px';
+    list.style.top=(flip?above-list.offsetHeight:anchor.bottom+gap)+'px';
+  }
+  window.addEventListener('resize',positionList);
+  document.addEventListener('scroll',e=>{
+    if(open && !open.contains(e.target))positionList();
+  },true);
   function expand(field) {
     close(); open=field;
     const button=field.querySelector('button');
     button.focus(); button.setAttribute('aria-expanded','true');
-    field.querySelector('[role=listbox]').hidden=false;
+    const list=field.querySelector('[role=listbox]');
+    list.hidden=false;
+    list.showPopover?.();
+    positionList();
+    if(!open)return;
     highlight([...field.querySelectorAll('[role=option]')].findIndex(row=>row.getAttribute('aria-selected')==='true'));
   }
   function choose(row) {
@@ -54,6 +83,7 @@ const pick = (() => {
     e.preventDefault();
     const wasOpen=open===field;
     if(!wasOpen)expand(field);
+    if(!open)return;
     const rows=[...field.querySelectorAll('[role=option]')];
     const i=rows.findIndex(row=>row.classList.contains('active'));
     if(['Enter',' '].includes(e.key)){if(wasOpen)choose(rows[i]);}
@@ -72,6 +102,6 @@ const pick = (() => {
     const id='pick-'+name;
     return '<div class="picker"><span class="picker-label" id="'+id+'-label">'+escape(label)+'</span>'+
       '<input type="hidden" name="'+name+'" value="'+escape(selected[0])+'"><button type="button" role="combobox" aria-expanded="false" aria-controls="'+id+'-options" aria-labelledby="'+id+'-label"  >'+content(selected)+icon('chevron-down',15)+'</button>'+
-      '<div role="listbox" id="'+id+'-options" aria-labelledby="'+id+'-label" hidden>'+choices.map((c,i)=>'<div role="option" id="'+id+'-'+i+'" aria-selected="'+(c===selected)+'" data-value="'+escape(c[0])+'" ><span class="pick-caption">'+content(c)+'</span><span class="pick-check">'+icon('check',16)+'</span></div>').join('')+'</div></div>';
+      '<div role="listbox" popover="manual" id="'+id+'-options" aria-labelledby="'+id+'-label" hidden>'+choices.map((c,i)=>'<div role="option" id="'+id+'-'+i+'" aria-selected="'+(c===selected)+'" data-value="'+escape(c[0])+'" ><span class="pick-caption">'+content(c)+'</span><span class="pick-check">'+icon('check',16)+'</span></div>').join('')+'</div></div>';
   };
 })();

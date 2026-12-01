@@ -100,7 +100,7 @@ dialog::backdrop{background:#14233991}
 .picker-label{display:block;font-weight:650;margin-bottom:5px}
 .picker [role=combobox]{display:flex;align-items:center;gap:10px;text-align:left;width:100%;min-height:46px;padding:9px 13px;background:#fff5db;border:1.5px solid #8b7956;border-radius:5px 10px 6px 4px;box-shadow:2px 2px #ddc59a}
 .picker [role=combobox]>.story-icon:last-child,.pick-check{margin-left:auto}
-.picker [role=listbox]{position:relative;z-index:2;padding:5px;margin-top:4px;background:var(--panel);border:1px solid #9d8c6d;border-radius:4px;max-height:210px;overflow:auto}
+.picker [role=listbox]{position:fixed;inset:auto;z-index:6;margin:0;padding:5px;color:inherit;background:var(--panel);border:1px solid #9d8c6d;border-radius:4px;max-height:210px;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;box-shadow:0 4px 12px #49392130}
 .picker [role=option],.pick-caption{display:flex;gap:9px;align-items:center}
 .picker [role=option]{min-height:44px;padding:6px 12px;cursor:pointer}.picker [role=option].active,.picker [role=option]:hover{background:#f3dfaf}
 .pick-check{visibility:hidden}.picker [aria-selected=true] .pick-check{visibility:visible}
