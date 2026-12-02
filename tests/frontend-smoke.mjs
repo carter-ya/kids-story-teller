@@ -115,8 +115,22 @@ try {
   await click('[data-act=forward]');
   assert.equal(await activeLine(),'晚安。');
   assert.equal(await js("document.querySelector('.transcript').open"),false);
+  for(const width of [390,1280]){
+    await send('Emulation.setDeviceMetricsOverride',{width,height:width===390?844:880,deviceScaleFactor:1,mobile:false});
+    await js('seek(3)');
+    const positionOfControls=()=>js("document.querySelector('.transport').getBoundingClientRect().top");
+    const controls=await positionOfControls();
+    assert.match(await activeLine(),/最后一扇窗/);
+    assert.equal(await js("document.querySelector('.caption-next').textContent"),'信封上画了一弯月亮，却没有写地址。');
+    await captureDesign(width===390?'player-captions-mobile':'player');
+    await js('seek(28.9)');
+    assert.equal(await activeLine(),'晚安。');
+    assert.equal(await positionOfControls(),controls,'changing caption length keeps playback controls steady');
+    await js('seek(now.duration-0.5)');
+    assert.equal(await js("document.querySelector('.caption-next').textContent"),'');
+  }
+  if(!process.env.STORY_DESIGN_SHOTS)await send('Emulation.clearDeviceMetricsOverride');
   await js('seek(0)');await click('#play-button');
-  await captureDesign('player');
   await click('.transcript summary');
   await captureDesign('letter');
   await click('[data-act=timer]');await fill('[name=minutes]','17');await click('#dialog-actions [type=submit]');
