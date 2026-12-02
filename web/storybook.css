@@ -177,15 +177,15 @@ body:has(#app[aria-busy]) .mast-inner,
 #app[aria-busy] .ghost.play-key{width:70px;height:70px}
 #app[aria-busy] .room-nav{min-height:44px}
 /* The round play marker belongs to the cover button and shares its hit area. */
-.play-disc,.mini-play,.sample-shelf .listen-dot,.sample-shelf .cover{transition:transform .16s ease-out,background-color .16s,color .16s,box-shadow .16s}
+.play-disc,.mini-play,.listen-dot,.sample-shelf .cover{transition:transform .16s ease-out,background-color .16s,color .16s,box-shadow .16s}
 .sample-shelf .book-title{transition:color .16s,transform .16s}
 @media(hover:hover){
-  :is(.transport .play-disc,.mini-play):hover,#app:not([aria-busy]) .sample-shelf .cover:hover .listen-dot{transform:scale(1.12);color:#fff9eb;background:var(--red);box-shadow:1px 2px var(--ink)}
+  :is(.transport .play-disc,.mini-play):hover,#app:not([aria-busy]) :is(.cover,.hero-art):hover .listen-dot{transform:scale(1.12);color:#fff9eb;background:var(--red);box-shadow:1px 2px var(--ink)}
   #app:not([aria-busy]) .sample-shelf .book-title:hover{color:var(--red);text-decoration:underline;text-underline-offset:.2em}
 }
-:is(.transport .play-disc,.mini-play):focus-visible,.sample-shelf .cover:focus-visible .listen-dot{background:var(--red);color:#fff9eb}
+:is(.transport .play-disc,.mini-play):focus-visible,:is(.cover,.hero-art):focus-visible .listen-dot{background:var(--red);color:#fff9eb}
 .sample-shelf .cover:active{transform:translateY(2px);box-shadow:none}
-:is(.transport .play-disc,.mini-play):active,#app:not([aria-busy]) .sample-shelf .cover:active .listen-dot{transform:scale(.92);background:var(--ink);color:var(--honey)}
+:is(.transport .play-disc,.mini-play):active,#app:not([aria-busy]) :is(.cover,.hero-art):active .listen-dot{transform:scale(.92);background:var(--ink);color:var(--honey)}
 .sample-shelf .book-title:active{transform:translateY(1px);color:var(--red)}
 .mast[inert] #sign-in,.mast[inert] .profile{border-color:transparent;box-shadow:none;background:#e1dfd2;color:transparent}
 .mast[inert] .profile .avatar{visibility:hidden}

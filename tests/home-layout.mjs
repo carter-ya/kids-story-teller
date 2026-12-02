@@ -65,15 +65,21 @@ export async function verifyHomeLayout({send,js,until,site,output}){
       }
       assert.equal(await js("document.querySelector('#home-status')"),null);
       if(width===375||width===1280)await capture((signed?'shelf':'welcome')+'-'+width+'-ready');
-      if(!signed && width===1280){
-        const {x,y}=await js(`(()=>{const b=document.querySelector('.sample-shelf .cover');b.scrollIntoView({block:'center'});
-          const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+      assert.ok(await js(`Array.from(document.querySelectorAll('#app .cover,#app .hero-art')).every(button=>{
+        const marker=button.querySelector('.listen-dot svg');
+        return marker && marker.checkVisibility({visibilityProperty:true}) && marker.getBoundingClientRect().width>0;
+      })`),'every playable home cover displays its play icon');
+      if(width===1280){
+        const {x,y}=await js(`(()=>{const marker=document.querySelector('#app .cover .listen-dot');marker.scrollIntoView({block:'center'});
+          const r=marker.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
         await send('Input.dispatchMouseEvent',{type:'mouseMoved',x,y});
-        await until(()=>js("getComputedStyle(document.querySelector('.listen-dot')).backgroundColor==='rgb(167, 64, 41)'"),'hovered play marker');
+        await until(()=>js("getComputedStyle(document.querySelector('#app .cover .listen-dot')).backgroundColor==='rgb(167, 64, 41)'"),'hovered play marker');
         await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x,y});
-        await until(()=>js("getComputedStyle(document.querySelector('.listen-dot')).backgroundColor==='rgb(36, 51, 72)'"),'pressed play marker');
+        await until(()=>js("getComputedStyle(document.querySelector('#app .cover .listen-dot')).backgroundColor==='rgb(36, 51, 72)'"),'pressed play marker');
         await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x,y});
         await until(()=>js("location.hash==='#player/fox'&&!!document.querySelector('#seek')"),'card opened player');
+        await until(()=>js('audio.currentTime>0'),'card started the recording');
+        if(signed)await js('stopPlayback();flushCloud()');
       }
     }
     await send('Page.removeScriptToEvaluateOnNewDocument',{identifier});
