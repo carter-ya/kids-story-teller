@@ -24,6 +24,7 @@ function used(){
   if(cloud)return bytes(JSON.stringify(state))+cloudMedia;
   return state.stories.reduce((n,s)=>n+bytes(JSON.stringify([s.title,s.idea,s.text,s.versions,s.versionBase,s.series,s.recordings.map(r=>[r.title,r.text,r.voice])]))+s.recordings.reduce((a,r)=>a+r.bytes,0),0);
 }
+const storyCount=()=>state.stories.length+(state.plazaShelf?.length||0);
 const limitBytes=100000000;
 let persistenceFailed=false;
 async function load(){
@@ -99,7 +100,9 @@ function dialog(title,body,buttons,submit,cancel){
   modalSubmit=submit;modalCancel=cancel;dlg.showModal();
 }
 const submitBtn=(label)=>'<button type="submit" class="primary">'+label+'</button>';
-function closeDialog(){const cancel=modalCancel;modalCancel=null;modalSubmit=null;$('#dialog').close();$('#dialog-body').replaceChildren();cancel?.();}
+function closeDialog(){
+  for(const preview of $('#dialog-body').querySelectorAll('audio'))preview.pause();
+  const cancel=modalCancel;modalCancel=null;modalSubmit=null;$('#dialog').close();$('#dialog-body').replaceChildren();cancel?.();}
 function accepted(){modalCancel=null;closeDialog();}
 function confirmAction(title,info,label,fn){
   dialog(title,'<p>'+html(info)+'</p>','<button type="button" class="secondary" data-close>取消</button>'+submitBtn(label),()=>{accepted();return fn()});
@@ -127,12 +130,14 @@ function navigate(){
   let name=pages.has(raw)?raw:(signedIn?'shelf':'welcome');
   if(!signedIn && !(name==='player' && sample(id)))name='welcome';
   if(signedIn && name==='welcome')name='shelf';
+  if(name==='plaza'&&!cloud)name=signedIn?'shelf':'welcome';
   if(name==='guide'&&state.tourV2?.step!==1){resumeTour();return;}
-  if(['create','family','edit','services','guide'].includes(name)&&!adult){
+  if(['create','family','edit','services','guide','plaza'].includes(name)&&!adult){
     page='shelf';routeId='';render();
     gate(()=>go(name,id));return;
   }
   page=name;routeId=id;render();scrollTo(0,0);
+  if(page==='plaza')loadPlaza();
 }
 function render(){
   hideCoverPreview();
@@ -164,11 +169,15 @@ function listed(){
       audio:r.cloud?'/api/audio/'+encodeURIComponent(r.id):undefined,voice:r.voice
     }));
     if(!tracks.length)return null;
-    const playedAt=r=>state.progress[keyFor({id:s.id,recording:r.recording})]?.at||0;
-    const recent=tracks.reduce((a,b)=>playedAt(b)>playedAt(a)?b:a);
-    return {id:s.id,title:s.published.title||s.title,theme:s.series||'家庭原创',tracks,...recent,cover:cover(s.published.cover)};
+    return shelfBook(s.id,s.published.title||s.title,s.series||'家庭原创',cover(s.published.cover),tracks);
   });
-  return [...books.filter(Boolean),...SAMPLES];
+  const shared=(state.plazaShelf||[]).filter(b=>b.kids.includes(state.kid)).map(plazaBook);
+  return [...books.filter(Boolean),...shared,...SAMPLES];
+}
+function shelfBook(id,title,theme,art,tracks){
+  const playedAt=r=>state.progress[keyFor({id,recording:r.recording})]?.at||0;
+  const recent=tracks.reduce((a,b)=>playedAt(b)>playedAt(a)?b:a);
+  return {id,title,theme,tracks,...recent,cover:art};
 }
 function keyFor(item){return [state.kid,item.id,item.recording||'sample'].join(':')}
 function liked(id){return (state.favorites[state.kid]||[]).includes(id)}
@@ -178,7 +187,7 @@ function shelf(){
   const lastPlayed=item=>state.progress[keyFor(item)]?.at||0;
   const featured=items.reduce((latest,item)=>lastPlayed(item)>lastPlayed(latest)?item:latest);
   const pos=state.progress[keyFor(featured)]?.pos||0;
-  const rows=filter==='fav'?items.filter(i=>liked(i.id)):filter==='home'?items.filter(i=>!sample(i.id)):items;
+  const rows=filter==='fav'?items.filter(i=>liked(i.id)):filter==='home'?items.filter(i=>story(i.id)):items;
   const intro=coach(5)+(activeTour()&&adult&&state.tourV2.step<5?act('resume-tour','接着上次的新手引导','light'):'');
   root.insertAdjacentHTML('afterbegin',intro);
   root.querySelector('.eyebrow').textContent=pos?'接着上次听':'今晚的枕边故事';
@@ -189,6 +198,7 @@ function shelf(){
   art.setAttribute('aria-label','播放'+featured.title);art.firstElementChild.src=featured.cover;
   root.querySelector('h2 .home-ink').textContent=(child()?.name||'家庭')+'的书架';
   for(const tab of root.querySelectorAll('.tab'))tab.classList.toggle('on',tab.dataset.id===filter);
+  if(!cloud)root.querySelector('.plaza-entry').remove();
   const grid=root.querySelector('.grid');
   if(rows.length){
     const template=grid.firstElementChild;

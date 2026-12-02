@@ -15,7 +15,7 @@ function family(){
   else{
     const since=new Date();since.setDate(1);since.setHours(0,0,0,0);
     const logs=state.usage.filter(e=>e.at>=since.getTime());
-    inner='<div class="card"><h2>家庭用量</h2><div class="usage">'+[['故事',state.stories.length,100,'篇'],['家人',count,20,'人'],['空间',+(size/1e6).toFixed(2),100,'MB']].map(([n,v,max,unit])=>`<div class="meter">${n}<strong>${v} / ${max} ${unit}</strong><progress value="${v}" max="${max}" aria-label="${n}用量"></progress></div>`).join('')+'</div><p class="hint">' + (cloud?'空间包括家庭稿件、录音及封面。删除录音后，后台会回收已释放的空间。':'内置绘本由平台提供。设备朗读按预估大小计入模拟空间。') + '</p><p>本月写故事 '+logs.filter(j=>j.type==='write').length+' 次，朗读 '+logs.filter(j=>j.type==='voice').reduce((n,j)=>n+j.chars,0)+' 字'+(cloud?'，绘制封面 '+logs.filter(j=>j.type==='cover').length+' 张':'')+'。</p><div class="actions">'+act('create','整理作品')+act('family-export','导出家庭故事')+'</div></div>';
+    inner='<div class="card"><h2>家庭用量</h2><div class="usage">'+[['故事',storyCount(),100,'篇'],['家人',count,20,'人'],['空间',+(size/1e6).toFixed(2),100,'MB']].map(([n,v,max,unit])=>`<div class="meter">${n}<strong>${v} / ${max} ${unit}</strong><progress value="${v}" max="${max}" aria-label="${n}用量"></progress></div>`).join('')+'</div><p class="hint">' + (cloud?'空间包括家庭稿件、录音及封面。删除录音后，后台会回收已释放的空间。':'内置绘本由平台提供。设备朗读按预估大小计入模拟空间。') + '</p><p>本月写故事 '+logs.filter(j=>j.type==='write').length+' 次，朗读 '+logs.filter(j=>j.type==='voice').reduce((n,j)=>n+j.chars,0)+' 字'+(cloud?'，绘制封面 '+logs.filter(j=>j.type==='cover').length+' 张':'')+'。</p><div class="actions">'+act('create','整理作品')+act('family-export','导出家庭故事')+'</div></div>';
   }
   return `<div class="wrap section-page household">${title('我的家庭','管理家人、朗读服务和书架空间。')}<div class="tabs">${[['members','家人'],['services','模型与声音'],['usage','用量']].map(([v,n])=>act('family-tab',n,'tab '+(familyTab===v?'on':''),v)).join('')}</div>${inner}
   <div class="card"><div class="row between"><div><h3>书架管理</h3><p class="meta">${cloud?'换设备时，用同一个家长邮箱登录。':'本地体验数据保存在此浏览器。'}</p></div><div class="row">${cloud&&cloudAdult==='owner'?act('archive-family','下载完整家庭档案')+act('erase-family','删除整个家庭','light'):''}${act('guide','新手引导')}${act('logout','退出登录','light')}${act('lock','交给孩子','primary')}</div></div></div></div>`;
@@ -59,6 +59,7 @@ on('remove-member',id=>{
     state.people=state.people.filter(x=>x.id!==id);delete state.prefs[id];delete state.favorites[id];
     for(const k of Object.keys(state.progress))if(k.startsWith(id+':'))delete state.progress[k];
     state.stories.forEach(s=>{if(s.published){s.published.kids=s.published.kids.filter(k=>k!==id);if(!s.published.kids.length)s.published=null;}});
+    if(state.plazaShelf)state.plazaShelf=state.plazaShelf.map(b=>({...b,kids:b.kids.filter(k=>k!==id)})).filter(b=>b.kids.length);
     if(state.kid===id){stopPlayback();state.kid=children()[0].id;}save();render();
   });
 });

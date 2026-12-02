@@ -165,7 +165,7 @@ function beginJob(s,type,voice,take,service){
   state.jobs[s.id]={...take,type,voice,reserve,config:config?.id,chars,due:Date.now()+1400};save();schedule(s.id);if(type==='write')go('edit',s.id);else refreshMedia(s);
 }
 function quotaMessage(msg){
-  dialog('家庭额度',`<p>${html(msg)}</p><p class="hint">故事 ${state.stories.length}/100 · 家人 ${state.people.length}/20 · 空间 ${(used()/1e6).toFixed(1)}/100 MB</p>`,act('dismiss','稍后整理')+submitBtn('整理作品'),()=>{accepted();studioTab='all';go('create')});
+  dialog('家庭额度',`<p>${html(msg)}</p><p class="hint">故事 ${storyCount()}/100 · 家人 ${state.people.length}/20 · 空间 ${(used()/1e6).toFixed(1)}/100 MB</p>`,act('dismiss','稍后整理')+submitBtn('整理作品'),()=>{accepted();studioTab='all';go('create')});
 }
 on('dismiss',closeDialog);
 function library(){
@@ -190,7 +190,7 @@ forms.set('new-story',data=>{
     checkTitle(idea,bookTitleLimit);
     for(const ch of manuscriptChapters(text))if(ch.name)checkTitle(ch.name,chapterTitleLimit);
   }
-  if(state.stories.length>=100){quotaMessage('书架已放满 100 个故事。');return;}
+  if(storyCount()>=100){quotaMessage('书架已放满 100 个故事。');return;}
   if(used()+bytes(idea)+bytes(text)+1024>limitBytes){quotaMessage('家庭内容已达到 100 MB。');return;}
   const create=()=>{
     const s=makeStory(idea,text,'',importMode?idea:undefined);state.stories.unshift(s);advanceTour(2,3,s.id);save();
@@ -377,7 +377,7 @@ function editor(){
   const earlier=s.recordings.filter(r=>r.chapter!==editingChapter?.index && !chapters[r.chapter]);
   return `<div class="wrap section-page editing-desk"><div data-studio-guide>${state.tourV2?.story===s.id?coach(3)+coach(4):''}</div>${act('create','我的稿架','light')}
   <header class="book-heading"><button type="button" class="book-art" data-act="cover-options" data-id="book" title="更换书封" aria-label="更换书封"><img src="${html(cover(s.cover))}" alt="故事封面"></button><div class="book-identity"><div class="book-shelf-status" data-book-shelf-status>${bookShelfStatus(edition)}</div><div class="title-line"><h1 data-book-title>${html(s.title)}</h1>${titlePen('rename-book','修改书名')}</div></div>
-  <details class="work-menu"><summary>作品管理</summary><div>${act('record-all','一键全部配音')}${act('publish-all','一键上架')}${act('sequel','写下一集')}${act('export','导出文本')}${act('archive',s.archived?'移出归档':'归档')}${s.published?act('unpublish','撤回发布'):''}${act('delete-story','删除作品','danger')}</div></details></header>
+  <details class="work-menu"><summary>作品管理</summary><div>${act('record-all','一键全部配音')}${act('publish-all','一键上架')}${cloud&&s.published&&!s.archived?act('share-plaza','广场分享','secondary',s.id):''}${act('sequel','写下一集')}${act('export','导出文本')}${act('archive',s.archived?'移出归档':'归档')}${s.published?act('unpublish','撤回发布'):''}${act('delete-story','删除作品','danger')}</div></details></header>
   <p role="status" data-book-cover-error ${s.coverError?'':'hidden'}>${html(s.coverError||'')}</p>
   <div class="editor-columns">${contents}<div class="card editor-manuscript"><form id="edit-form">${editingChapter?`<div class="title-line"><h2>${html(editingChapter.title)}</h2>${editingChapter.number?titlePen('rename-chapter','修改章名'):''}</div>`:''}
   <div class="shelf-notice" data-chapter-shelf-notice aria-live="polite">${chapterShelfNotice(edition,editingChapter?.index)}</div>
@@ -664,6 +664,6 @@ on('drop-record',id=>{const s=story(routeId);if(publishedIds(s).includes(id)){no
 on('archive',()=>{const s=story(routeId);s.archived=!s.archived;save();render()});
 on('unpublish',()=>confirmAction('从孩子书架撤回？','家长仍然可以编辑和重新发布。','撤回',()=>{story(routeId).published=null;stopPlayback();save();render()}));
 on('delete-story',()=>confirmAction('删除整篇作品？','稿件、所有版本及朗读都会删除。','确认删除',()=>{const id=routeId;state.stories=state.stories.filter(s=>s.id!==id);delete state.jobs[id];delete state.jobs[coverJobKey(id)];if(now?.id===id)stopPlayback();save();go('create')}));
-on('sequel',()=>{const s=story(routeId);if(state.stories.length>=100){quotaMessage('书架已满。');return;}const next=makeStory(s.title+' · 下一集','',s.series||s.title);next.cover=s.cover;next.idea='续写《'+s.title+'》：'+s.text.slice(-90);state.stories.unshift(next);save();go('edit',next.id)});
+on('sequel',()=>{const s=story(routeId);if(storyCount()>=100){quotaMessage('书架已满。');return;}const next=makeStory(s.title+' · 下一集','',s.series||s.title);next.cover=s.cover;next.idea='续写《'+s.title+'》：'+s.text.slice(-90);state.stories.unshift(next);save();go('edit',next.id)});
 function download(name,content,type){const url=URL.createObjectURL(new Blob([content],{type}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 on('export',()=>{const s=story(routeId);download((s.title||'故事')+'.txt',s.title+'\n\n'+s.text,'text/plain;charset=utf-8')});
