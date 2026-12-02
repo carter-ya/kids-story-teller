@@ -154,14 +154,21 @@ function updateMini(){
   mini.querySelector('.mini-clock').textContent=time(position())+' / '+time(now.duration);
   mini.style.setProperty('--played',Math.min(100,100*position()/(now.duration||1))+'%');
 }
+function captionLine(cue){
+  const clauses=cue.text.split(/(?<=[，；：、])/u);
+  return '<p>'+clauses.map(clause=>'<span>'+html(clause)+'</span>').join('')+'</p>';
+}
 function syncReadalong(){
   const panel=$('.read-along');
   if(!panel||!now.cues.length)return;
-  const index=currentCue(),active=panel.children[index];
+  const lines=panel.querySelector('.caption-lines');
+  const index=currentCue(),active=lines.children[index];
   if(!active||active.hasAttribute('aria-current'))return;
-  panel.querySelector('[aria-current]')?.removeAttribute('aria-current');
+  const previous=lines.querySelector('[aria-current]');
+  panel.classList.toggle('caption-advance',isPlaying&&previous?.nextElementSibling===active);
+  previous?.removeAttribute('aria-current');
   active.setAttribute('aria-current','true');
-  panel.scrollTop=active.offsetTop-Math.max(0,(panel.clientHeight-active.offsetHeight)/2);
+  panel.querySelector('.caption-next').textContent=now.cues[index+1]?.text||'';
 }
 function syncPlayer(){
   if(page==='player' && now){
@@ -190,7 +197,11 @@ function playerPage(){
       <div class="radio-face"><p class="radio-series">${icon('headphones',19)} ${item.recording&&item.audio?'AI 合成朗读':item.audio?'普通话故事录音':'设备中文朗读'}</p>
         <h1>${html(item.title)}</h1>
         ${item.chapterTitle?pick('play-chapter','播放章节',item.tracks.map(r=>[r.recording,r.chapterTitle]),item.recording):''}
-        ${now.cues.length?'<section class="read-along" aria-label="跟读原文">'+now.cues.map(cue=>'<p>'+html(cue.text)+'</p>').join('')+'</section>':''}
+        ${now.cues.length?`<section class="read-along" aria-label="同步字幕">
+          <div class="caption-label" aria-hidden="true">${icon('captions',17)}同步字幕</div>
+          <div class="caption-lines">${now.cues.map(captionLine).join('')}</div>
+          <p class="caption-next" aria-hidden="true"></p>
+        </section>`:''}
         <div class="sound-track"><label class="sr-only" for="seek">播放进度</label><input id="seek" type="range" min="0" max="${now.duration}" step=".1" value="${position()}"><div id="clock" class="meta"><span id="elapsed"></span><span id="duration"></span></div></div>
         <div class="transport"><button data-act="rewind" aria-label="后退 10 秒">${icon('skip-back',32)}<small>后退</small></button>
         <button id="play-button" class="play-disc" data-act="toggle" aria-label="播放"><span class="show-play">${icon('play',32)}</span><span class="show-pause">${icon('pause',32)}</span></button>

@@ -21,6 +21,7 @@ const icon = (() => {
 
   const skipTen = '<g stroke-width="1.35">' + path('m8.1 11 1.6-1.1v5.2 M15.8 12.5c0 3.5-3.6 3.5-3.6 0s3.6-3.5 3.6 0Z') + '</g>';
   const drawings = {
+    captions: '<rect x="2" y="4.5" width="20" height="15" rx="3"/>' + path('M6 10h7m3 0h2M6 14h3m3 0h6'),
     fox: foxHead + earsAndEyes,
     'fox-cover': foxHead + earsAndEyes + foxPaws,
     rabbit: '<g stroke="#725d50" stroke-width="1.1"><path fill="#fff2d8" d="M6.1 10.3C2.2 4 4 .8 5.5 1.7c2.1 1.1 3.8 4.7 4.4 7.1l2.3-.1c.6-3.2 2.7-7.9 4.4-7.3 2.2.7 1.8 5.3.1 8.5 3.1 1.2 4.9 3.4 4.6 6.1-.3 3.8-4.5 6.1-9.5 6.1s-9.1-2.2-9.3-6c-.1-2.1 1.1-4.3 3.6-5.8Z"/><path stroke="#d69d97" d="M5.6 4.1c.8 1.5 1.4 2.6 1.9 4.2m8.5-4.5c-.8 1.5-1.3 3-1.6 4.2"/><g fill="#654a40" stroke="none"><circle cx="8.2" cy="14" r=".9"/><circle cx="15.8" cy="14" r=".9"/></g><path fill="#d99787" stroke="none" d="M10.5 16.2c.7-.8 2.4-.8 3 0L12 17.6Z"/><path stroke-width=".7" d="M12 17.3v.8q-.8 1-1.8.4m1.8-.4q.8 1 1.8.4"/></g>',
