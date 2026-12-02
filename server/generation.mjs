@@ -240,15 +240,18 @@ export async function generation(req,env,session,id,audio){
     const {state}=await shelf(env,family);
     requireValue(state?.people.some(p=>p.id===session.kid&&p.kind==='孩子')&&state.stories.some(s=>!s.archived&&publishedIds(s).includes(id)&&s.published.kids.includes(session.kid)),404,'找不到录音。');
   }
+  return serveAudio(req,env,family,id,j.bytes);
+}
+export async function serveAudio(req,env,family,id,bytes){
   const headers={'Content-Type':'audio/wav','Cache-Control':'private, no-store','Accept-Ranges':'bytes'};
-  let start=0,end=j.bytes-1,status=200;
+  let start=0,end=bytes-1,status=200;
   const range=req.headers.get('Range');
   if(range){
     const m=/^bytes=(\d*)-(\d*)$/.exec(range);
-    if(!m||(!m[1]&&!m[2]))return new Response(null,{status:416,headers:{...headers,'Content-Range':'bytes */'+j.bytes}});
-    start=m[1]?Number(m[1]):Math.max(0,j.bytes-Number(m[2]));end=m[1]&&m[2]?Math.min(end,Number(m[2])):end;
-    if(start>end||start>=j.bytes)return new Response(null,{status:416,headers:{...headers,'Content-Range':'bytes */'+j.bytes}});
-    status=206;headers['Content-Range']='bytes '+start+'-'+end+'/'+j.bytes;
+    if(!m||(!m[1]&&!m[2]))return new Response(null,{status:416,headers:{...headers,'Content-Range':'bytes */'+bytes}});
+    start=m[1]?Number(m[1]):Math.max(0,bytes-Number(m[2]));end=m[1]&&m[2]?Math.min(end,Number(m[2])):end;
+    if(start>end||start>=bytes)return new Response(null,{status:416,headers:{...headers,'Content-Range':'bytes */'+bytes}});
+    status=206;headers['Content-Range']='bytes '+start+'-'+end+'/'+bytes;
   }
   const length=end-start+1;headers['Content-Length']=String(length);
   if(req.method==='HEAD')return new Response(null,{status,headers});
@@ -264,7 +267,8 @@ export async function maintainJobs(env){
   for(const j of old.results){
     const row=await shelf(env,j.family),s=row.state;
     const linked=s&&(Object.values(s.jobs||{}).some(job=>job.request===j.id)||s.stories.some(st=>st.failedVoice?.request===j.id||Object.values(st.failedChapters||{}).some(job=>job.request===j.id)||st.failedWrite?.request===j.id||st.recordings.some(r=>r.id===j.id)));
-    if(linked){await env.DB.prepare('UPDATE generation SET touched=unixepoch() WHERE family=? AND id=?').bind(j.family,j.id).run();continue;}
+    const shared=j.kind==='voice'&&await env.DB.prepare("SELECT 1 FROM plaza_stories p,json_each(p.edition,'$.tracks') t WHERE p.family=? AND json_extract(t.value,'$.id')=? LIMIT 1").bind(j.family,j.id).first();
+    if(linked||shared){await env.DB.prepare('UPDATE generation SET touched=unixepoch() WHERE family=? AND id=?').bind(j.family,j.id).run();continue;}
     const claimed=await env.DB.prepare("UPDATE generation SET status='deleting' WHERE family=? AND id=? AND EXISTS(SELECT 1 FROM families WHERE id=? AND revision=?)").bind(j.family,j.id,j.family,row.revision).run();
     if(!claimed.meta.changes)continue;
     if(j.kind==='cover' && !await env.DB.prepare('SELECT 1 FROM covers WHERE family=? AND id=?').bind(j.family,j.id).first()){

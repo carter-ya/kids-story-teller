@@ -1,0 +1,8 @@
+CREATE TABLE plaza_stories (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
+  family TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  story TEXT NOT NULL,
+  edition TEXT NOT NULL,
+  UNIQUE(family,story)
+);

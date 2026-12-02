@@ -29,7 +29,7 @@ const upstream=`let once=true;let code;const read=new Set();export default {asyn
 }}`;
 
 const mf=new Miniflare(convertV4MiniflareOptions({workers:[
-  { name:'app',modules:['worker','email','maintenance','assets','common','accounts','configs','family','generation','providers','story-writing','writing-stream'].map(name=>({type:'ESModule',path:'server/'+name+'.mjs'})),compatibilityDate:'2026-08-01',
+  { name:'app',modules:['worker','plaza','email','maintenance','assets','common','accounts','configs','family','generation','providers','story-writing','writing-stream'].map(name=>({type:'ESModule',path:'server/'+name+'.mjs'})),compatibilityDate:'2026-08-01',
     outboundService:'provider-fixture',d1Databases:['DB'],r2Buckets:['FILES'],
     queueProducers:{JOBS:'audio'},queueConsumers:{audio:{maxBatchSize:1,maxBatchTimeout:0}},
     bindings:{TURNSTILE_SITE_KEY:'fixture-public',TURNSTILE_SECRET_KEY:'fixture-private',RESEND_API_KEY:'fixture',RESEND_FROM:'post@example.test',VAULT_KEY:randomBytes(32).toString('hex')} },
@@ -37,7 +37,7 @@ const mf=new Miniflare(convertV4MiniflareOptions({workers:[
 ]}));
 try{
   const db=await mf.getD1Database('DB','app');
-  for(const fn of ['0001_family.sql','0002_generation.sql','0003_accounts.sql','0004_media.sql','0005_maintenance.sql','0006_email_login.sql','0007_retire_legacy.sql','0008_story_chapters.sql','0009_writing_preview.sql']){
+  for(const fn of ['0001_family.sql','0002_generation.sql','0003_accounts.sql','0004_media.sql','0005_maintenance.sql','0006_email_login.sql','0007_retire_legacy.sql','0008_story_chapters.sql','0009_writing_preview.sql','0010_story_plaza.sql']){
     let sql='';
     for(const line of readFileSync('migrations/'+fn,'utf8').trim().split('\n')){
       sql+=line+'\n';
@@ -80,7 +80,7 @@ try{
     assert.equal(result.bytes,52);
     const head=await api('audio/'+id,'HEAD');assert.equal(head.headers.get('Content-Length'),'52');
     const raw=await api('audio/'+id,'GET',null,{Range:'bytes=0-3'});assert.equal(raw.status,206);assert.equal(await raw.text(),'RIFF');
-    takes.push({id,title:'作品',text:'晚安。',duration:result.duration});
+    takes.push({id,cloud:true,title:'作品',text:'晚安。',duration:result.duration});
   }
   const retryId='workerd-retry-test';
   const request={id:retryId,kind:'voice',provider:'openai',style:'温柔晚安',input:'首段'+'光'.repeat(335)+'。模拟中断。'};
@@ -101,6 +101,16 @@ try{
   assert.ok(heartbeat.tick>1&&heartbeat.last_success>0,'first queue maintenance cycle finished');
   const state={people:[{id:'kid',name:'小兔',kind:'孩子'}],stories:[{id:'story',text:'正文',title:'故事',versions:[],chapterCovers:{'第1章':{id:unpublishedCover,source:'uploaded'}},recordings:[{...takes[0],cover:chapterCover},takes[1],{id:retryId}],published:{cover,rid:takes[0].id,tracks:takes.map(r=>r.id),kids:['kid']}}],configs:[]};
   assert.equal((await api('library','PUT',{revision:0,state})).status,200);
+  const shared=await api('plaza','POST',{story:'story',revision:1});assert.equal(shared.status,201);
+  const plazaPath='plaza/'+(await shared.json()).id;
+  assert.deepEqual((await (await api(plazaPath)).json()).tracks.map(t=>t.id),takes.map(r=>r.id));
+  const sharedAudio=plazaPath+'/audio/'+takes[1].id;
+  const portion=await api(sharedAudio,'GET',null,{Range:'bytes=0-3'});
+  assert.equal(portion.status,206);assert.equal(await portion.text(),'RIFF');
+  assert.equal((await api(sharedAudio,'HEAD')).headers.get('Content-Length'),'52');
+  assert.equal((await api(plazaPath+'/audio/'+retryId)).status,404);
+  assert.equal((await api(plazaPath+'/cover/'+chapterCover.slice(6))).status,200);
+  assert.equal((await api(plazaPath+'/cover/'+unpublishedCover.slice(6))).status,404);
   const archive=await api('family/archive');assert.equal(archive.status,200);
   const tar=Buffer.from(await archive.arrayBuffer());assert.ok(tar.includes(Buffer.from('family.json')));assert.ok(tar.includes(image));assert.ok(!tar.includes(Buffer.from('test-fixture-only')));
   assert.equal((await api('session/child','POST',{kid:'kid'})).status,200);

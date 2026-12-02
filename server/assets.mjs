@@ -93,7 +93,9 @@ export async function collectAssets(env){
   const old=(await env.DB.prepare('SELECT * FROM covers WHERE touched<unixepoch()-86400 ORDER BY touched LIMIT 20').all()).results;
   for(const c of old){
     const row=await shelf(env,c.family),name='cover-'+c.id;
-    if(row.state?.stories.some(s=>s.cover===name||Object.values(s.chapterCovers||{}).some(art=>art?.id===name)||publishedCover(s,name))||Object.values(row.state?.jobs||{}).some(j=>j.type==='cover'&&j.request===c.id)){
+    const shared=await env.DB.prepare(`SELECT 1 FROM plaza_stories p WHERE family=? AND (json_extract(edition,'$.cover')=? OR EXISTS(
+      SELECT 1 FROM json_each(p.edition,'$.tracks') t WHERE json_extract(t.value,'$.cover')=?)) LIMIT 1`).bind(c.family,name,name).first();
+    if(shared||row.state?.stories.some(s=>s.cover===name||Object.values(s.chapterCovers||{}).some(art=>art?.id===name)||publishedCover(s,name))||Object.values(row.state?.jobs||{}).some(j=>j.type==='cover'&&j.request===c.id)){
       await env.DB.prepare('UPDATE covers SET touched=unixepoch() WHERE family=? AND id=?').bind(c.family,c.id).run();continue;
     }
     const claimed=await env.DB.prepare('DELETE FROM covers WHERE family=? AND id=? AND EXISTS(SELECT 1 FROM families WHERE id=? AND revision=?)').bind(c.family,c.id,c.family,row.revision).run();
