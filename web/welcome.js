@@ -9,8 +9,10 @@ function frontHeader(guest = !signedIn) {
 }
 // The public landing page is already laid out in index.html at first paint.
 const welcomeLayout = guestLayout;
-for(const holder of welcomeLayout.querySelectorAll('[data-home-icon]')){
-  holder.innerHTML=icon(holder.dataset.homeIcon,Number(holder.dataset.size));
+for(const layout of [welcomeLayout,shelfTemplate]){
+  for(const holder of layout.querySelectorAll('[data-home-icon]')){
+    holder.innerHTML=icon(holder.dataset.homeIcon,Number(holder.dataset.size));
+  }
 }
 const sampleGrid=welcomeLayout.querySelector('.sample-shelf .grid');
 const sampleCard=sampleGrid.firstElementChild;
