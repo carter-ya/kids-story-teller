@@ -387,6 +387,13 @@ try {
     await click('.book-art');await click('[data-act=generate-cover]');await click('[data-manual-brief]');
     await fill('[name=description]','小兔坐在窗边。');await click('#dialog-actions [type=submit]');
     await until(()=>fixture.images.length===3,'book cover in progress');
+    await js(`(async()=>{
+      const key=coverJobKey(routeId),job=state.jobs[key];
+      delete job.storyId;state.jobs[routeId]=job;delete state.jobs[key];
+      markCloud();await flushCloud();
+    })()`);
+    await reload();await exists('#edit-form');
+    assert.ok(await js("state.jobs[coverJobKey(routeId)]?.storyId===routeId && !state.jobs[routeId]"));
     assert.equal(await js("document.querySelector('[data-act=record]').disabled"),false);
     fixture.failVoiceOnce('天上的星星回应小兔。');
     await click('[data-act=record-all]');await click('[aria-controls=pick-batchVoice-options]');await click('#pick-batchVoice-options [data-value="小小探险家"]');

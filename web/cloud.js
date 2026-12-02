@@ -34,7 +34,15 @@ async function enterCloud(session){
   cloudRevision=row.revision;cloudMedia=row.mediaBytes;signedIn=true;adult=session.kid===null;
   cloudAdult=session.adult||null;cloudAccounts=row.accounts||[];
   state=row.state||firstState();
-  if(adult)await refreshServices();
+  if(adult){
+    for(const [id,job] of Object.entries(state.jobs)){
+      if(job.type!=='cover'||job.storyId)continue;
+      // Earlier releases stored the cover job in the shared story slot.
+      state.jobs[coverJobKey(id)]={...job,storyId:id};
+      delete state.jobs[id];
+    }
+    await refreshServices();
+  }
   if(!row.state){state.tourV2={step:1};markCloud();await flushCloud();}
 }
 function markCloud(){
