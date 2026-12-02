@@ -14,14 +14,14 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "story-families",
+      "database_name": "story-families-v2",
       "migrations_dir": "migrations"
     }
   ],
   "r2_buckets": [
     {
       "binding": "FILES",
-      "bucket_name": "story-family-files"
+      "bucket_name": "story-family-files-v2"
     }
   ],
   "queues": {
