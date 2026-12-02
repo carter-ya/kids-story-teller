@@ -451,9 +451,25 @@ try {
     await until(()=>js("story(routeId).recordings.filter(r=>r.provider==='deepseek').length===2&&!state.jobs[routeId]"),'both chapters use replacement provider');
     assert.equal(await js("story(routeId).recordings.some(r=>r.id==="+JSON.stringify(oldRequest)+")"),false);
     await click('[data-nav=create]');await click('[data-act=edit][data-id="'+bookId+'"]');
+    await click('[data-act=share-plaza]');await click('#dialog[open] #dialog-actions [type=submit]');
+    await until(()=>js("document.querySelector('#notice').textContent.includes('已分享到故事广场')"),'published plaza edition');
     await click('[data-nav=family]');await click('[data-act=invite-adult]');await fill('[name=name]','测试照护者');
     await click('#dialog-actions [type=submit]');await exists('textarea[readonly]');const invite=await js("document.querySelector('textarea[readonly]').value");
     await click('#dialog-actions [type=submit]');await click('[data-act=logout]');await exists('.welcome');
+    const reader='plaza-reader@example.test';
+    await click('#sign-in');await verifyMailbox(reader);await exists('#guide-family');
+    await click('[data-act=skip-guide]');await click('[data-act=open-plaza]');await exists('[data-act=view-plaza]');
+    if(process.env.STORY_DESIGN_SHOTS)await until(()=>js("!document.querySelector('#notice').textContent"),'clear plaza notification');
+    await captureDesign('story-plaza');
+    await click('[data-act=view-plaza]');await exists('.plaza-track audio');
+    await js("document.querySelector('.plaza-track audio').play()");
+    await until(()=>js("document.querySelector('.plaza-track audio').currentTime>0"),'another family previews shared audio');
+    await click('#dialog-actions [type=submit]');await exists('.cover[data-id^=plaza-]');
+    await reload();await exists('.cover[data-id^=plaza-]');
+    await click('[data-nav=family]');await click('[data-act=lock]');await exists('.cover[data-id^=plaza-]');
+    await click('.cover[data-id^=plaza-]');await until(()=>js("audio.currentTime>0&&audio.currentSrc.includes('/api/plaza/')"),'child plays adopted story');
+    assert.equal(await js("document.querySelector('.letter-text').textContent"),'小兔在第二站下车。');
+    await click('[data-nav=family]');await verifyMailbox(reader);await exists('[data-act=logout]');await click('[data-act=logout]');await exists('.welcome');
     await send('Page.navigate',{url:invite});await verifyMailbox(member);await exists('#app:not([inert]) .coach');
     await click('[data-nav=family]');await exists('[data-act=logout]');
     assert.equal(await js("document.querySelector('[data-act=remove-member],[data-act=erase-family]')===null"),true);
@@ -477,7 +493,7 @@ try {
     assert.equal(fixture.narrated.length,beforeRevocation+1);
     await click('[data-act=erase-family]');await fill('[name=confirm]','删除整个家庭');await click('#dialog-actions [type=submit]');await exists('.welcome');
     assert.equal(await js('signedIn'),false);assert.deepEqual(errors,[]);
-    console.log('PASS · cloud household creation, onboarding, 24-chapter writing, book and chapter renaming, version change detection, word counts, voice categories, resumable whole-book narration, ordered bulk publication, concurrent cover and voice recovery, cover previews, automatic chapter playback in both players, chapter editing and persistence, child isolation, adult login, one-time invitation, removal, archive permissions and confirmed erasure');
+    console.log('PASS · cross-family plaza publication, preview, adoption and child playback, cloud household creation, onboarding, 24-chapter writing, book and chapter renaming, version change detection, word counts, voice categories, resumable whole-book narration, ordered bulk publication, concurrent cover and voice recovery, cover previews, automatic chapter playback in both players, chapter editing and persistence, child isolation, adult login, one-time invitation, removal, archive permissions and confirmed erasure');
   }else{
   await click('#sign-in');
   await click('#dialog-actions [type=submit]');await exists('#guide-family');

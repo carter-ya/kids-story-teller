@@ -23,9 +23,15 @@ Workers 提供同源 API，D1 保存家庭、会话、任务和加密后的凭�
 
 全稿保存在一部作品中，可导出全文。书名或正文改动后，可用「保存版本」保存整部稿件；恢复到已存内容时按钮会变灰。在左侧可滚动的「章节目录」选择一章。点击书名或章名旁的铅笔可改名。书名最多 48 个字符，章名最多 24 个字符，章号自动保留。正文下方实时显示字数，汉字逐字计，英文单词和连续数字各计一字，空白和标点不计。宽屏中间显示正文，右侧可以试听、配音和发布。选择声音时可查看朗读特点。点击「生成本章朗读」后，进度和录音显示在右侧，期间可继续改稿或切换章节。正文和音色相同的录音可直接试听。章节目录只标记独立章封、与当前正文匹配的配音和已上架的章节。已上架章节的章封、章名或正文有改动时，正文上方列出待更新的内容。只改章封或章名可直接更新；改正文需有与新正文一致的录音。书名或书封有变动时，可在书名旁更新书架信息。书名区右侧的「作品管理」支持一键全部配音和一键上架。批量配音复用正文、声音、服务商都匹配的录音，逐章生成缺少的部分。关闭页面后，已提交的一章继续生成；发起任务的家长重新打开页面后续跑。失败后再次开始会跳过已完成章节。更换服务商或服务地址后，剩余章节使用新的配置。其他家长可以接收已结束的本章任务，再确认剩余章节的配音。撤销发起人的权限后，系统自动收取其已提交章节的结果。一键上架按章节顺序发布最新稿件对应的录音，一次选择听众。没有新版录音的已上架章节保留原录音。孩子在播放器的「播放章节」中切换已发布的章节，每章单独记录播放进度。一章播完会自动接续下一已上架章节，整本播完后按听众偏好决定是否继续下一本。播放器会高亮当前朗读的句子，迷你播放器也显示当前句。设备朗读按实际语句切换；内置录音和云端录音按实测分段定位，段内句子的切换时间按长度估算。回到书架后，拖动迷你播放器的封面或标题可调整位置。整部两小时的未压缩 WAV 约需 346 MB，超过家庭的 100 MB 空间，按需配音时也须留意累计用量。
 
+## 故事广场
+
+云端家庭的家长可以把已上架的故事分享给其他家庭。在编辑器的「作品管理 → 广场分享」确认后，广场会保留这一版的书名、封面、已上架章节的正文和朗读。修改草稿不会更新广场版本。要换版本，先撤回分享，再分享新的上架版本。
+
+从「我的书架 → 故事广场」打开故事，可以按章节试听，勾选孩子后点「加入书架」。孩子使用原来的播放器收听。家长可以再次打开广场里的故事调整听众。撤回分享、撤回原作上架、归档或删除原作会关闭跨家庭播放，其他家庭重新载入书架后就看不到它了。
+
 ## 部署到 Cloudflare
 
-在目标账户创建 D1 数据库 `story-families-v2`、R2 存储桶 `story-family-files-v2` 和队列 `story-narration`，在自己的部署配置中填写 D1 的 `database_id`。使用 `npx wrangler secret put VAULT_KEY` 设置单独生成的 64 位十六进制密钥。用同一部署配置分别执行 `npx wrangler secret put RESEND_API_KEY` 和 `npx wrangler secret put RESEND_FROM`，按提示填写发送密钥和已验证域名的发件地址。运行 `npx wrangler d1 migrations apply DB --remote`（包括 `0009_writing_preview.sql`）后执行 `npx wrangler deploy --keep-vars`，保留控制台中配置的发件地址。在 Cloudflare Turnstile 创建 Invisible 小部件并限定本站域名，将站点公钥配置为 Worker 变量 `TURNSTILE_SITE_KEY`，通过 Wrangler secret 配置 `TURNSTILE_SECRET_KEY`。以 HTTPS 访问站点，保持 R2 私有。仓库配置不含真实邮箱、账号标识或服务商密钥。
+在目标账户创建 D1 数据库 `story-families-v2`、R2 存储桶 `story-family-files-v2` 和队列 `story-narration`，在自己的部署配置中填写 D1 的 `database_id`。使用 `npx wrangler secret put VAULT_KEY` 设置单独生成的 64 位十六进制密钥。用同一部署配置分别执行 `npx wrangler secret put RESEND_API_KEY` 和 `npx wrangler secret put RESEND_FROM`，按提示填写发送密钥和已验证域名的发件地址。运行 `npx wrangler d1 migrations apply DB --remote`（包括 `0010_story_plaza.sql`）后执行 `npx wrangler deploy --keep-vars`，保留控制台中配置的发件地址。在 Cloudflare Turnstile 创建 Invisible 小部件并限定本站域名，将站点公钥配置为 Worker 变量 `TURNSTILE_SITE_KEY`，通过 Wrangler secret 配置 `TURNSTILE_SECRET_KEY`。以 HTTPS 访问站点，保持 R2 私有。仓库配置不含真实邮箱、账号标识或服务商密钥。
 
 平台开销取决于账号总用量，100 MB 是单个家庭的应用额度。Queues 和 R2 各有免费用量，写作、配音和绘图由家长的服务商账户独立计费。[Queues 价格](https://developers.cloudflare.com/queues/platform/pricing/) · [R2 价格](https://developers.cloudflare.com/r2/pricing/)
 

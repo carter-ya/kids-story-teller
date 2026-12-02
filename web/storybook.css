@@ -314,3 +314,8 @@ body:has(#mini:not([hidden])) [data-reader-end]{scroll-margin-bottom:7rem}
 .shelf-notice:not(:empty){margin:10px 0;padding:10px 12px;border-inline-start:3px solid #be8738;background:#faf0d9}
 .shelf-notice p{margin:0}
 .shelf-notice button{margin-top:6px}
+
+.plaza-entry{display:flex;justify-content:flex-end;margin:18px 0 -8px}
+.plaza .grid{margin:22px 0}
+.plaza-track{display:grid;gap:5px;margin:0 0 12px}
+.plaza-track audio{width:100%}
