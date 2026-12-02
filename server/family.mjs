@@ -61,12 +61,20 @@ function childView(s,kid){
       published:{...x.published,kids:[kid]},recordings};
   }).filter(Boolean);
   return {version:1,kid,people:s.people.filter(p=>p.id===kid),stories:records,configs:[],jobs:{},usage:[],
+    plazaShelf:(s.plazaShelf||[]).filter(b=>b.kids.includes(kid)).map(b=>({...b,kids:[kid]})),
     prefs:{[kid]:s.prefs?.[kid]||{}},favorites:{[kid]:s.favorites?.[kid]||[]},progress:Object.fromEntries(Object.entries(s.progress||{}).filter(([key])=>key.startsWith(kid+':')))};
 }
 function validateShelf(s){
   requireValue(s && Array.isArray(s.people)&&s.people.length>0&&s.people.length<=20,400,'每个家庭最多 20 人。');
   requireValue(Array.isArray(s.stories)&&s.stories.length<=100,400,'每个家庭最多 100 篇故事。');
   const ids=values=>values.every(x=>typeof x?.id==='string' && /^[\w-]{1,96}$/.test(x.id))&&new Set(values.map(x=>x.id)).size===values.length;
+  const imports=s.plazaShelf??[];
+  requireValue(Array.isArray(imports)&&imports.length+s.stories.length<=100&&ids(imports),400,'每个家庭最多可收藏和创作 100 部故事。');
+  for(const book of imports){
+    requireValue(/^plaza-[a-f0-9-]{36}$/.test(book.id)&&typeof book.title==='string'&&Array.isArray(book.kids)&&
+      book.kids.every(k=>s.people.some(p=>p.kind==='孩子'&&p.id===k))&&Array.isArray(book.tracks)&&book.tracks.length&&ids(book.tracks)&&
+      book.tracks.every(t=>typeof t.text==='string'&&typeof t.title==='string'&&Number.isFinite(t.duration)),400,'无效的广场书架记录。');
+  }
   requireValue(ids(s.people)&&ids(s.stories)&&s.people.every(p=>['成人','孩子'].includes(p.kind)&&typeof p.name==='string'),400,'无效的成员或故事。');
   requireValue(Array.isArray(s.configs)&&s.configs.every(c=>c && !['key','apiKey','secret','pass'].some(k=>k in c)),400,'凭据必须使用密钥接口。');
   for(const s1 of s.stories){
@@ -107,7 +115,7 @@ async function validateChangedTitles(env,previous,stories){
     }
   }
 }
-export async function saveShelf(env,family,revision,state){
+export async function saveShelf(env,family,revision,state,requiredShare=null){
   validateShelf(state);
   const payload=JSON.stringify(state),size=new TextEncoder().encode(payload).length;
   const previous=await env.DB.prepare('SELECT revision,shelf_key,media_bytes,reserved FROM families WHERE id=?').bind(family).first();
@@ -118,7 +126,12 @@ export async function saveShelf(env,family,revision,state){
   // A delayed garbage-collection record also covers interrupted writes.
   await env.DB.prepare('INSERT INTO chores VALUES(?,?,unixepoch()+86400)').bind(key,family).run();
   await env.FILES.put(key,payload);
-  const changed=await env.DB.prepare('UPDATE families SET revision=revision+1,shelf_key=?,content_bytes=?,profile_count=? WHERE ?+(SELECT count(*) FROM adult_accounts WHERE family=? AND pending=0)<=20 AND id=? AND revision=? AND ?+reserved+media_bytes<=100000000').bind(key,size,state.people.length,state.people.length,family,family,revision,size).run();
+  const update=env.DB.prepare('UPDATE families SET revision=revision+1,shelf_key=?,content_bytes=?,profile_count=? WHERE ?+(SELECT count(*) FROM adult_accounts WHERE family=? AND pending=0)<=20 AND id=? AND revision=? AND ?+reserved+media_bytes<=100000000 AND (? IS NULL OR EXISTS(SELECT 1 FROM plaza_stories WHERE id=?))').bind(key,size,state.people.length,state.people.length,family,family,revision,size,requiredShare,requiredShare);
+  // Revoke publications together with deletion, archiving or withdrawal of the source story.
+  const visible=state.stories.filter(s=>!s.archived&&s.published?.kids?.length).map(s=>s.id);
+  const [changed]=await env.DB.batch([update,env.DB.prepare(`DELETE FROM plaza_stories WHERE family=?
+    AND story NOT IN (SELECT value FROM json_each(?)) AND EXISTS(SELECT 1 FROM families WHERE id=? AND shelf_key=?)`)
+    .bind(family,JSON.stringify(visible),family,key)]);
   if(!changed.meta.changes){
     const accepted=await env.DB.prepare('SELECT count(*) AS count FROM adult_accounts WHERE family=? AND pending=0').bind(family).first();
     requireValue(state.people.length+accepted.count<=20,422,'家庭已满 20 人，请先整理成员。');
@@ -126,9 +139,17 @@ export async function saveShelf(env,family,revision,state){
   requireValue(changed.meta.changes===1,409,'书架版本或剩余空间已变化，请重新载入。');
   return revision+1;
 }
+export async function pruneWithdrawnBooks(env,state){
+  if(!state?.plazaShelf?.length)return;
+  const ids=state.plazaShelf.map(b=>b.id);
+  const rows=await env.DB.prepare('SELECT id FROM plaza_stories WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(ids)).all();
+  const available=new Set(rows.results.map(r=>r.id));
+  state.plazaShelf=state.plazaShelf.filter(b=>available.has(b.id));
+}
 export async function apiShelf(req,env,session){
   if(req.method==='GET'){
     const row=await shelf(env,session.family);
+    await pruneWithdrawnBooks(env,row.state);
     return json({accounts:session.kid?[]:await accountList(env,session.family),revision:row.revision,state:session.kid?childView(row.state,session.kid):row.state,mediaBytes:row.media_bytes});
   }
   if(req.method==='PUT'){
@@ -145,14 +166,16 @@ export async function apiShelf(req,env,session){
     const {revision,state}=await shelf(env,session.family);
     requireValue(state?.people.some(p=>p.id===kid&&p.kind==='孩子'),403,'听众已移除。');
     const item=state.stories.find(s=>s.id===id&&!s.archived&&s.published?.kids.includes(kid));
-    requireValue(item||['fox','rabbit','bear'].includes(id),404,'找不到这篇故事。');
+    await pruneWithdrawnBooks(env,state);
+    const shared=state.plazaShelf?.find(b=>b.id===id&&b.kids.includes(kid));
+    requireValue(item||shared||['fox','rabbit','bear'].includes(id),404,'找不到这篇故事。');
     state.favorites??={};state.progress??={};
     if(typeof favorite==='boolean'){
       const set=new Set(state.favorites[kid]||[]);if(favorite)set.add(id);else set.delete(id);state.favorites[kid]=[...set];
     }
     if(Number.isFinite(progress)&&progress>=0){
-      const rid=recording??item?.published.rid??'sample';
-      requireValue(item?publishedIds(item).includes(rid):rid==='sample',404,'找不到这段朗读。');
+      const rid=recording??item?.published.rid??shared?.tracks[0]?.id??'sample';
+      requireValue(item?publishedIds(item).includes(rid):shared?shared.tracks.some(t=>t.id===rid):rid==='sample',404,'找不到这段朗读。');
       state.progress[[kid,id,rid].join(':')]={pos:progress,at:Date.now()};
     }
     return json({revision:await saveShelf(env,session.family,revision,state)});

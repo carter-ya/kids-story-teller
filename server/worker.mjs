@@ -1,3 +1,4 @@
+import {plaza} from './plaza.mjs';
 import {wakeMaintenance,maintenanceMessage,clean} from './maintenance.mjs';
 import {coverAsset,familyArchive,eraseFamily} from './assets.mjs';
 import {configs,checkConfig} from './configs.mjs';
@@ -20,6 +21,8 @@ export default {
         const response=await apiSession(req,env,path,session);if(response)return response;
       }
       requireValue(session,401,'请先登录云端家庭。');
+      const shared=/^\/api\/plaza(?:\/(plaza-[a-f0-9-]{36})(?:\/(shelf)|\/(cover|audio)\/([\w-]{1,96}))?)?$/.exec(path);
+      if(shared)return await plaza(req,env,session,shared[1],shared[2]||shared[3],shared[4]);
       const account=/^\/api\/accounts(?:\/([\w-]+))?$/.exec(path);
       if(account)return await accounts(req,env,session,account[1]);
       if(path==='/api/family/archive')return await familyArchive(req,env,session);

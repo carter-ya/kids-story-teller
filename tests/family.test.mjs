@@ -509,3 +509,52 @@ test('a stalled chapter becomes retryable on read and a late worker cannot finis
   const done=(await call(path))[1];assert.equal(done.status,'done');
   assert.ok(done.text.startsWith(failed.savedText+'\n\n第2章 归途'));assert.equal(requests,4);
 });
+
+test('plaza editions expose published tracks across families only to selected listeners and stop after withdrawal',async()=>{
+  const {call,db,login}=setup();
+  assert.equal((await call('plaza'))[0],401);
+  const source=(await login())[1].family;
+  const listener={id:'kid',kind:'孩子',name:'听众'};
+  const rid='published-voice-001',privateId='private-voice-002';
+  const state={people:[listener],configs:[],stories:[{id:'original',title:'秘密新书名',text:'未发布正文',versions:[],
+    recordings:[{id:rid,title:'小夜灯',text:'点亮小灯。',duration:1,cloud:true},{id:privateId,text:'私人试音'}],
+    published:{title:'小夜灯',cover:'rabbit',rid,kids:['kid']}}]};
+  assert.equal((await call('library','PUT',{revision:0,state}))[0],200);
+  db.prepare("INSERT INTO generation(family,id,fingerprint,kind,provider,model,style,input,status,reserve,bytes) VALUES(?,?,'x','voice','openai','','','点亮小灯。','done',0,48044)").run(source,rid);
+  const publish=revision=>call('plaza','POST',{story:'original',revision});
+  const [created,{id}]=await publish(1);
+  assert.equal(created,201);assert.equal((await publish(1))[1].id,id);
+  const endpoint='plaza/'+id;
+  const before=(await call(endpoint))[1];
+  assert.equal(before.title,'小夜灯');assert.equal(before.tracks.length,1);
+  assert.equal(before.tracks[0].text,'点亮小灯。');
+  for(const privateValue of ['秘密新书名','未发布正文','私人试音',source])assert.ok(!JSON.stringify(before).includes(privateValue));
+  await call('session/logout','POST');await login('visitor@example.test');
+  const target={people:[listener,{...listener,id:'other'}],stories:[],configs:[]};
+  assert.equal((await call('library','PUT',{revision:0,state:target}))[0],200);
+  assert.equal((await call('plaza'))[1].stories[0].id,id);
+  assert.equal((await call(endpoint,'DELETE'))[0],404);
+  assert.equal((await call(endpoint+'/audio/'+privateId))[0],404);
+  assert.equal((await call(endpoint+'/shelf','PUT',{revision:1,kids:['missing']}))[0],400);
+  const add=(revision,kids)=>call(endpoint+'/shelf','PUT',{revision,kids});
+  assert.equal((await add(1,['kid']))[0],200);
+  assert.equal((await add(1,['other']))[0],409);
+  assert.equal((await add(2,['kid']))[0],200);
+  assert.equal((await call('library'))[1].state.plazaShelf.length,1);
+  await call('session/child','POST',{kid:'other'});
+  assert.equal((await call('plaza'))[0],403);
+  assert.equal((await call(endpoint+'/audio/'+rid))[0],404);
+  assert.deepEqual((await call('library'))[1].state.plazaShelf,[]);
+  assert.equal((await add(3,['other']))[0],403);
+  await login('visitor@example.test');await call('session/child','POST',{kid:'kid'});
+  assert.equal((await call('library'))[1].state.plazaShelf[0].title,'小夜灯');
+  assert.equal((await call('library','PATCH',{id,recording:rid,progress:0.5,favorite:true}))[0],200);
+  await call('session/logout','POST');await login();assert.equal((await call(endpoint,'DELETE'))[0],200);
+  await call('session/logout','POST');await login('visitor@example.test');assert.deepEqual((await call('library'))[1].state.plazaShelf,[]);
+  assert.equal((await call(endpoint+'/audio/'+rid))[0],404);
+  await call('session/logout','POST');await login();
+  const again=(await publish(1))[1];assert.notEqual(again.id,id);
+  state.stories[0].archived=true;
+  assert.equal((await call('library','PUT',{revision:1,state}))[0],200);
+  assert.deepEqual((await call('plaza'))[1].stories,[]);
+});
