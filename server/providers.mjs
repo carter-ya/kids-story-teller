@@ -94,7 +94,7 @@ async function synthesize(provider,key,style,text,append,connect,base){
 export async function narrate(job,key,connect=fetch,checkpoint=null){
   const audio=[],parts=sections(job.input,job.provider==='openai'?340:640);
   const capacity=job.reserve+(job.bytes||0);
-  let size=44,remaining=[...job.input].length;
+  let size=44,offset=0,remaining=[...job.input].length;
   for(const [index,part] of parts.entries()){
     let blob;
     remaining-=[...part].length;
@@ -111,7 +111,8 @@ export async function narrate(job,key,connect=fetch,checkpoint=null){
       blob=new Blob(frames);
       if(checkpoint)await checkpoint.save(index,blob,remaining);
     }
-    size+=blob.size;audio.push(blob);
+    if(index)checkpoint?.onPart?.(offset,(size-44)/48000);
+    offset+=part.length;size+=blob.size;audio.push(blob);
   }
   requireValue(size>44&&size<=capacity,502,'录音不完整。');
   return new Blob([wavHeader(size-44),...audio],{type:'audio/wav'});

@@ -37,6 +37,15 @@ for(const provider of ['openai','deepseek']){
     await assert.rejects(narrate(job,'sample-value',connection(provider,[],true)));
   });
 }
+test('resumed narration places the next text segment after the saved PCM frames',async()=>{
+  const first='小'.repeat(338)+'。',marks=[];
+  const job={provider:'openai',style:'温柔晚安',input:first+'晚安。',reserve:10000,bytes:96000,completed:1};
+  await narrate(job,'sample-value',connection('openai',[],false),{
+    load:async()=>new Blob([new Uint8Array(96000)]),save:async()=>{},
+    onPart:(offset,seconds)=>marks.push([offset,seconds])
+  });
+  assert.deepEqual(marks,[[first.length,2]]);
+});
 test('each additional Realtime voice is sent by name and unavailable for DeepSeek',async()=>{
   for(const style of ['alloy','ash','ballad','coral','echo','sage','shimmer','verse']){
     const events=[],job={style,input:'晚安。',reserve:10000};
