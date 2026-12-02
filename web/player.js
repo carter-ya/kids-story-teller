@@ -155,7 +155,7 @@ function updateMini(){
   mini.style.setProperty('--played',Math.min(100,100*position()/(now.duration||1))+'%');
 }
 function captionLine(cue){
-  const clauses=cue.text.split(/(?<=[，；：、])/u);
+  const clauses=cue.text.match(/[^，；：、]+[，；：、]*|[，；：、]+/gu)||[];
   return '<p>'+clauses.map(clause=>'<span>'+html(clause)+'</span>').join('')+'</p>';
 }
 function syncReadalong(){
