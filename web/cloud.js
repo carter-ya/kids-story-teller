@@ -34,7 +34,15 @@ async function enterCloud(session){
   cloudRevision=row.revision;cloudMedia=row.mediaBytes;signedIn=true;adult=session.kid===null;
   cloudAdult=session.adult||null;cloudAccounts=row.accounts||[];
   state=row.state||firstState();
-  if(adult)await refreshServices();
+  if(adult){
+    for(const [id,job] of Object.entries(state.jobs)){
+      if(job.type!=='cover'||job.storyId)continue;
+      // Earlier releases stored the cover job in the shared story slot.
+      state.jobs[coverJobKey(id)]={...job,storyId:id};
+      delete state.jobs[id];
+    }
+    await refreshServices();
+  }
   if(!row.state){state.tourV2={step:1};markCloud();await flushCloud();}
 }
 function markCloud(){
@@ -227,8 +235,9 @@ function cloudBegin(s,type,style,take,service){
   if(input.length>(type==='voice'?4000:2000)){notify(type==='voice'?'请将本篇拆成 4000 字以内的章节。':'请将故事想法缩短至 2000 字以内。');return;}
   if(type==='voice'&&!service&&!voiceChoices().some(([id])=>id===style)){render();notify('请从当前配音服务的音色中重新选择。');return;}
   const request=take?.batch?take.batch.id+'-'+(take.chapter??0):type==='cover'?crypto.randomUUID():uid()+uid();
-  state.jobs[s.id]={request,actor:cloudAdult,type,voice:style||'',input,chapter:take?.chapter,batch:take?.batch,coverChapter:take?.coverChapter,title:take?.title??s.title,provider:c.provider,model:c.model,endpoint:c.endpoint,config:c.id,managed:c.managed||false,listener:state.kid};
-  markCloud();if(type==='write')go('edit',s.id);else refreshMedia(s);cloudPoll(s.id);
+  const key=type==='cover'?coverJobKey(s.id):s.id;
+  state.jobs[key]={storyId:s.id,request,actor:cloudAdult,type,voice:style||'',input,chapter:take?.chapter,batch:take?.batch,coverChapter:take?.coverChapter,title:take?.title??s.title,provider:c.provider,model:c.model,endpoint:c.endpoint,config:c.id,managed:c.managed||false,listener:state.kid};
+  markCloud();if(type==='write')go('edit',s.id);else refreshMedia(s);cloudPoll(key);
 }
 // Return the terminal snapshot, or fall back to an authenticated status read
 // when the short-lived stream closes or a gateway does not support SSE.
@@ -251,9 +260,10 @@ function watchWriting(id,job,epoch){
     };
   });
 }
-function cloudPoll(id,collectFinished=false){
-  const job=state.jobs[id],epoch=cloudEpoch;
+function cloudPoll(key,collectFinished=false){
+  const job=state.jobs[key],epoch=cloudEpoch;
   if(!adult||!job)return;
+  const id=job.storyId||key;
   const foreignBatch=job.batch&&job.actor!==cloudAdult;
   // An active parent owns the queue. Once revoked, only collect the already submitted chapter.
   const activeInitiator=foreignBatch&&(job.actor==='owner'||cloudAccounts.some(a=>a.id===job.actor&&!a.pending));
@@ -274,17 +284,17 @@ function cloudPoll(id,collectFinished=false){
         notify('另一位家长的本章配音仍在进行。');return;
       }
       while(['queued','running'].includes(result.status)){
-        if(epoch!==cloudEpoch||state.jobs[id]!==job)return;
+        if(epoch!==cloudEpoch||state.jobs[key]!==job)return;
         showJobProgress(id,job,{...result,accepted:true});
         if(job.type==='write' && page==='edit' && routeId===id && window.EventSource){
           const finished=await watchWriting(id,job,epoch);
           if(finished){result=finished;break;}
         }
         await new Promise(r=>setTimeout(r,1000));
-        if(epoch!==cloudEpoch||state.jobs[id]!==job)return;
+        if(epoch!==cloudEpoch||state.jobs[key]!==job)return;
         result=await api('generation/'+job.request);
       }
-      if(epoch!==cloudEpoch||!story(id)||state.jobs[id]?.request!==job.request)return;
+      if(epoch!==cloudEpoch||!story(id)||state.jobs[key]?.request!==job.request)return;
       const s=story(id);
       cloudMedia=result.mediaBytes;
       if(result.status==='done'){
@@ -298,7 +308,7 @@ function cloudPoll(id,collectFinished=false){
           delete s.failedWrite;delete s.writeError;
         }
         else if(job.type==='cover')setCover(s,job.coverChapter,result.cover,'generated');
-        else{s.recordings.unshift({id:result.id,cloud:true,chapter:job.chapter,title:job.title,text:job.input,voice:job.voice,provider:job.provider,bytes:result.bytes,duration:result.duration});advanceTour(3,4,id);}
+        else{s.recordings.unshift({id:result.id,cloud:true,chapter:job.chapter,title:job.title,text:job.input,voice:job.voice,provider:job.provider,bytes:result.bytes,duration:result.duration,timing:result.timing});advanceTour(3,4,id);}
         state.usage.push({at:Date.now(),type:job.type,config:job.config,chars:job.input.length});
       }else{
         if(job.type==='write'){
@@ -314,7 +324,7 @@ function cloudPoll(id,collectFinished=false){
         notify(result.error||'任务未完成，稿件已保留。');
       }
       const keepReading=result.status==='done' && job.type==='write' && page==='edit' && routeId===id && $('#job-reader')?.dataset.follow==='false';
-      delete state.jobs[id];s.updated=Date.now();save();
+      delete state.jobs[key];s.updated=Date.now();save();
       if(job.batch){
         if(result.status==='done'&&!foreignBatch)batchNext(s,job.batch);
         else{
@@ -332,7 +342,7 @@ function cloudPoll(id,collectFinished=false){
         render();if(page==='edit')scrollTo(0,0);
       }
     }catch(e){
-      if(epoch!==cloudEpoch||state.jobs[id]!==job)return;
+      if(epoch!==cloudEpoch||state.jobs[key]!==job)return;
       const missingRemote=e.status===404&&job.actor&&job.actor!==cloudAdult;
       if(missingRemote&&activeInitiator){notify('另一位家长正在提交本章配音。');return;}
       if(!cloudConflict&&(missingRemote||[400,403,409,413,422,429].includes(e.status))){
@@ -343,12 +353,12 @@ function cloudPoll(id,collectFinished=false){
           if(job.chapter===undefined)story(id).failedVoice=failed;else (story(id).failedChapters??={})[job.chapter]=failed;
         }
         if(job.batch)story(id).batchNotice='批量配音在「'+job.title+'」暂停：'+e.message;
-        delete state.jobs[id];save();if(page==='edit'&&routeId===id&&job.type!=='write')refreshMedia(story(id));else if(page==='edit'||page==='create')render();
+        delete state.jobs[key];save();if(page==='edit'&&routeId===id&&job.type!=='write')refreshMedia(story(id));else if(page==='edit'||page==='create')render();
         if([403,409,422].includes(e.status))await refreshServices().catch(()=>{});
       }
       else if(!cloudConflict){
         showJobProgress(id,job,{...readingProgress.get(job),reconnecting:true});
-        setTimeout(()=>{if(epoch===cloudEpoch)cloudPoll(id);},8000);
+        setTimeout(()=>{if(epoch===cloudEpoch)cloudPoll(key);},8000);
       }
       notify(missingRemote?'另一位家长的任务尚未提交，稿件已保留。可选择自己的服务重新生成。':e.message);
     }finally{polling.delete(pollKey);}
@@ -409,7 +419,7 @@ async function coverBrief(s,ch,service){
       '<p>绘图模型 '+html(service.model)+' 将根据这段简介生成一张'+(ch?'章节封面':'书封')+'，按图片计费。</p>',submitBtn('用简介生成封面'),d=>{
       const brief=d.get('description').trim();
       if(!brief||brief.length>1600)throw Error('请填写 1 到 1600 个字符的简介。');
-      if(state.jobs[s.id])throw Error('请等待本书当前任务完成。');
+      if(state.jobs[coverJobKey(s.id)])throw Error('请等待本书当前封面绘制完成。');
       remember(brief);accepted();beginJob(s,'cover','',{title:ch?.title||s.title,coverChapter:ch?.key,input:subject+'\n'+brief},service);
     });
   }
@@ -440,7 +450,7 @@ async function coverBrief(s,ch,service){
   $('#dialog [data-manual-brief]').onclick=()=>review('');
 }
 on('generate-cover',scope=>{
-  const s=story(routeId),ch=scope==='chapter'?editingChapter:null;if(!storeForm()||state.jobs[s.id])return;
+  const s=story(routeId),ch=scope==='chapter'?editingChapter:null;if(!storeForm()||state.jobs[coverJobKey(s.id)])return;
   accepted();return withService('cover',()=>coverBrief(s,ch,configsFor('cover').find(c=>c.preferred)||configsFor('cover')[0]));
 });
 on('erase-family',()=>dialog('永久删除整个家庭','<p>故事、录音、封面、成员和密钥都将删除。需要保留的内容请先导出。</p>'+input('confirm','请输入「删除整个家庭」'),submitBtn('永久删除'),async d=>{

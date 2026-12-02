@@ -3,6 +3,30 @@ function narrationPhrases(text) {
   return text.match(/[^。！？；\n]{1,100}[。！？；]*[”’」』]?|[。！？；]+/gu) || [];
 }
 
+// Recording boundaries are measured in seconds. Within each recorded part,
+// distribute the sentences over its duration in proportion to their length.
+function narrationCues(text,duration,timing){
+  const anchors=[[0,0]],cues=[];
+  for(const mark of Array.isArray(timing)?timing:[]){
+    if(!Array.isArray(mark))continue;
+    const [offset,seconds]=mark,[prevOffset,prevSeconds]=anchors.at(-1);
+    if(Number.isInteger(offset)&&offset>prevOffset&&offset<text.length&&Number.isFinite(seconds)&&seconds>prevSeconds&&seconds<duration)
+      anchors.push([offset,seconds]);
+  }
+  anchors.push([text.length,duration]);
+  for(let i=1;i<anchors.length;i++){
+    const [from,start]=anchors[i-1],[to,end]=anchors[i];
+    const phrases=narrationPhrases(text.slice(from,to)).filter(line=>line.trim());
+    const length=phrases.reduce((sum,line)=>sum+line.length,0);
+    let chars=0;
+    for(const line of phrases){
+      cues.push({text:line,start:(start+(end-start)*chars/length)/duration});
+      chars+=line.length;
+    }
+  }
+  return cues;
+}
+
 async function localMandarinVoice() {
   const synth=window.speechSynthesis;
   if(!synth)return null;

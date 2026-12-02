@@ -1,6 +1,17 @@
 let now=null, isPlaying=false, speechPos=0, speechClock=0, speechRun=0, sleepUntil=0, lastStamp=0;
 const deviceVoice=()=>window.speechSynthesis;
-const position=()=>!now?0:now.audio?(audio.currentTime||0):Math.min(now.duration,speechPos+(isPlaying?(Date.now()-speechClock)/1000:0));
+let spokenCue=-1;
+function position(){
+  if(!now)return 0;
+  if(now.audio)return audio.currentTime||0;
+  if(!isPlaying)return speechPos;
+  const end=(spokenCue>=0?now.cues[spokenCue+1]?.start??1:1)*now.duration;
+  return Math.max(0,Math.min(end-.00001,speechPos+(Date.now()-speechClock)/1000));
+}
+function cueAt(pos){
+  return Math.max(0,now.cues.findLastIndex(cue=>cue.start<=pos/now.duration));
+}
+function currentCue(){return spokenCue>=0?spokenCue:cueAt(position())}
 function remember(force=false){
   if(!signedIn || !now || now.preview || (!force && Date.now()-lastStamp<5000))return;
   state.progress[keyFor(now)]={pos:position(),at:Date.now()};lastStamp=Date.now();listenerChange(now.id,{recording:now.recording,progress:state.progress[keyFor(now)].pos});save();
@@ -8,7 +19,7 @@ function remember(force=false){
 function stopPlayback(keepTimer=false){
   if(now)remember(true);
   speechRun++;deviceVoice()?.cancel();audio.pause();audio.removeAttribute('src');audio.load();
-  now=null;isPlaying=false;speechPos=0;if(!keepTimer){clearTimeout(sleepTimer);sleepUntil=0;}
+  now=null;isPlaying=false;speechPos=0;spokenCue=-1;if(!keepTimer){clearTimeout(sleepTimer);sleepUntil=0;}
   updateMini();
 }
 function pausePlayback(){
@@ -17,14 +28,22 @@ function pausePlayback(){
   isPlaying=false;speechPos=pos;remember(true);syncPlayer();
 }
 function ended(){
-  isPlaying=false;speechPos=0;audio.currentTime=0;remember(true);syncPlayer();
-  if(now?.preview)return;
-  if(now && state.prefs[state.kid]?.continuous){
-    const items=listed();const idx=items.findIndex(i=>i.id===now.id);
-    const tracks=items[idx]?.tracks||[],chapter=tracks.findIndex(r=>r.recording===now.recording);
-    if(chapter>=0 && tracks[chapter+1]){openPlayer(now.id,true,tracks[chapter+1].recording);return;}
-    if(idx>=0 && items[idx+1])openPlayer(items[idx+1].id,true);
+  isPlaying=false;speechPos=0;spokenCue=-1;audio.currentTime=0;remember(true);syncPlayer();
+  if(!now||now.preview)return;
+  const items=listed(),index=items.findIndex(item=>item.id===now.id);
+  if(index<0)return;
+  let book=items[index];
+  const chapter=book.tracks?.findIndex(track=>track.recording===now.recording)??-1;
+  const nextChapter=chapter>=0?book.tracks[chapter+1]:null;
+  if(nextChapter)loadItem({...book,...nextChapter},false,true);
+  else{
+    if(!state.prefs[state.kid]?.continuous||!items[index+1])return;
+    book=items[index+1];
+    loadItem({...book,...book.tracks?.find(track=>track.recording===book.recording)});
   }
+  if(page==='player')go('player',book.id);
+  else updateMini();
+  play();
 }
 async function speak(){
   if(!deviceVoice()){notify('此浏览器没有设备朗读功能，可以读正文或播放书架上的录音。');return;}
@@ -32,14 +51,26 @@ async function speak(){
   const voice=await localMandarinVoice();
   if(token!==speechRun||!now)return;
   if(!voice){notify('设备没有可用的普通话音色，可阅读正文或试听内置录音。');return;}
-  const chunks=narrationPhrases(now.text);
-  const size=chunks.reduce((n,c)=>n+c.length,0);
-  let chars=Math.floor(size*speechPos/now.duration),idx=0;
-  while(idx<chunks.length-1 && chars>=chunks[idx].length)chars-=chunks[idx++].length;
+  if(!now.cues.length)return;
+  const resumedAt=speechPos,firstCue=cueAt(resumedAt);
+  let idx=firstCue;
+  const start=now.cues[idx].start,end=now.cues[idx+1]?.start??1;
+  let skip=Math.min(now.cues[idx].text.length-1,Math.max(0,Math.floor(now.cues[idx].text.length*(speechPos/now.duration-start)/(end-start))));
   const line=()=>{
     if(token!==speechRun||!now)return;
-    if(idx>=chunks.length){ended();return;}
-    const u=makeUtterance(chunks[idx++].slice(chars),now.voice,voice);chars=0;
+    if(idx>=now.cues.length){ended();return;}
+    spokenCue=idx++;
+    const cue=now.cues[spokenCue],next=now.cues[idx]?.start??1;
+    const offset=skip;skip=0;
+    const u=makeUtterance(cue.text.slice(offset),now.voice,voice);
+    const align=char=>{
+      if(token!==speechRun)return;
+      const cueTime=(cue.start+(next-cue.start)*(offset+char)/cue.text.length)*now.duration;
+      speechPos=Math.max(spokenCue===firstCue?resumedAt:0,cueTime);
+      speechClock=Date.now();
+    };
+    align(0);syncPlayer();
+    u.onboundary=event=>align(event.charIndex);
     u.onend=line;u.onerror=e=>{if(token!==speechRun||['interrupted','canceled'].includes(e.error))return;pausePlayback();notify('设备语音不可用，可以展开正文阅读。')};
     deviceVoice().speak(u);
   };
@@ -50,10 +81,13 @@ async function play(){
   if(!now.audio){speak();return;}
   try{await audio.play();isPlaying=true;}catch{isPlaying=false;notify('播放未开始，请点播放键再试。');}syncPlayer();
 }
-function seek(pos){if(!now)return;pos=Math.max(0,Math.min(now.duration,pos));if(now.audio){if(audio.readyState)audio.currentTime=pos;}else{const playing=isPlaying;pausePlayback();speechPos=pos;if(playing)speak();}remember(true);syncPlayer();}
-function loadItem(item,preview=false){
+function seek(pos){if(!now)return;pos=Math.max(0,Math.min(now.duration,pos));if(now.audio){if(audio.readyState)audio.currentTime=pos;}else{const playing=isPlaying;pausePlayback();spokenCue=-1;speechPos=pos;if(playing)speak();}remember(true);syncPlayer();}
+function loadItem(item,preview=false,fromStart=false){
   if(now?.id===item.id && now?.recording===item.recording && now?.preview===preview)return;
-  stopPlayback(true);now={...item,preview};const pos=preview?0:state.progress[keyFor(item)]?.pos||0;
+  stopPlayback(true);
+  const text=!item.recording&&sample(item.id)?item.title+'\n\n'+item.text:item.text;
+  now={...item,preview,cues:narrationCues(text||'',item.duration||1,item.timing)};
+  const pos=preview||fromStart?0:state.progress[keyFor(item)]?.pos||0;
   if('mediaSession' in navigator && 'MediaMetadata' in window)navigator.mediaSession.metadata=new MediaMetadata({title:item.chapterTitle||item.title,artist:'晚安邮局',artwork:[{src:new URL(item.cover,location.href).href,type:'image/webp'}]});
   if(item.audio){audio.src=item.audio;const id=item.id;audio.onloadedmetadata=()=>{if(now?.id!==id)return;now.duration=audio.duration||item.duration;audio.currentTime=Math.min(pos,now.duration-.1);syncPlayer()};}
   else speechPos=pos>=item.duration?0:pos;
@@ -62,25 +96,76 @@ function openPlayer(id,auto,recording){
   const item=listed().find(i=>i.id===id);if(!item)return;
   loadItem({...item,...item.tracks?.find(r=>r.recording===(recording||item.recording))},!signedIn);go('player',id);if(auto)play();
 }
+const mini=$('#mini');
+let miniPosition=null,miniDrag=null,suppressMiniClick=false;
+function placeMini(x,y){
+  if(mini.hidden)return;
+  const bounds=mini.getBoundingClientRect();
+  x=Math.max(0,Math.min(x,document.documentElement.clientWidth-bounds.width));
+  y=Math.max(0,Math.min(y,innerHeight-bounds.height));
+  miniPosition={x,y};
+  Object.assign(mini.style,{left:x+'px',top:y+'px',right:'auto',bottom:'auto'});
+}
+mini.addEventListener('pointerdown',event=>{
+  if(!event.isPrimary||event.button!==0)return;
+  suppressMiniClick=false;
+  if(event.target.closest('.mini-play,.mini-close'))return;
+  const rect=mini.getBoundingClientRect();
+  miniDrag={id:event.pointerId,x:event.clientX,y:event.clientY,left:rect.left,top:rect.top};
+  (event.target.closest('.mini-story')||mini).setPointerCapture(event.pointerId);
+});
+window.addEventListener('pointermove',event=>{
+  if(miniDrag?.id!==event.pointerId)return;
+  const dx=event.clientX-miniDrag.x,dy=event.clientY-miniDrag.y;
+  if(!miniDrag.moved&&Math.hypot(dx,dy)<5)return;
+  miniDrag.moved=true;
+  mini.classList.add('dragging');
+  placeMini(miniDrag.left+dx,miniDrag.top+dy);
+});
+function finishMiniDrag(event){
+  if(miniDrag?.id!==event.pointerId)return;
+  suppressMiniClick=miniDrag.moved&&event.type==='pointerup';
+  mini.classList.remove('dragging');miniDrag=null;
+}
+for(const event of ['pointerup','pointercancel','lostpointercapture'])window.addEventListener(event,finishMiniDrag);
+mini.addEventListener('click',event=>{
+  if(suppressMiniClick&&event.detail){event.preventDefault();event.stopPropagation();}
+  suppressMiniClick=false;
+},true);
+mini.addEventListener('dragstart',event=>event.preventDefault());
+function fitMini(){if(miniPosition)placeMini(miniPosition.x,miniPosition.y)}
+window.addEventListener('resize',fitMini);
+new ResizeObserver(fitMini).observe(mini);
 function updateMini(){
-  const mini=$('#mini');
   mini.hidden=!now||page==='player'||now.preview;
   if(mini.hidden){mini.replaceChildren();delete mini.dataset.view;return;}
   const view=JSON.stringify([now.id,now.recording,now.title,now.cover]);
   if(mini.dataset.view!==view){
     mini.dataset.view=view;
-    mini.innerHTML='<button type="button" class="mini-story" data-act="reopen" aria-label="打开播放器：'+html(now.title)+'"><img src="'+html(now.cover)+'" alt=""><span><strong>'+html(now.chapterTitle||now.title)+'</strong><small class="mini-clock"></small></span></button>'+
+    mini.innerHTML='<button type="button" class="mini-story" title="点击打开播放器，拖动调整位置" data-act="reopen" aria-label="打开播放器：'+html(now.title)+'"><img draggable="false" src="'+html(now.cover)+'" alt=""><span><strong>'+html(now.chapterTitle||now.title)+'</strong><small class="mini-line"></small><small class="mini-clock"></small></span></button>'+
       '<button type="button" class="mini-play" data-act="toggle"><span class="show-play">'+icon('play',20)+'</span><span class="show-pause">'+icon('pause',20)+'</span></button>'+
       '<button type="button" class="mini-close" data-act="stop" aria-label="停止并关闭播放器">'+icon('close',18)+'</button>';
   }
   const toggle=mini.querySelector('.mini-play');
   toggle.dataset.playing=String(isPlaying);
   toggle.setAttribute('aria-label',isPlaying?'暂停':'播放');
+  const line=mini.querySelector('.mini-line'),text=now.cues[currentCue()]?.text||'';
+  if(line.textContent!==text)line.textContent=text;
   mini.querySelector('.mini-clock').textContent=time(position())+' / '+time(now.duration);
   mini.style.setProperty('--played',Math.min(100,100*position()/(now.duration||1))+'%');
 }
+function syncReadalong(){
+  const panel=$('.read-along');
+  if(!panel||!now.cues.length)return;
+  const index=currentCue(),active=panel.children[index];
+  if(!active||active.hasAttribute('aria-current'))return;
+  panel.querySelector('[aria-current]')?.removeAttribute('aria-current');
+  active.setAttribute('aria-current','true');
+  panel.scrollTop=active.offsetTop-Math.max(0,(panel.clientHeight-active.offsetHeight)/2);
+}
 function syncPlayer(){
   if(page==='player' && now){
+    syncReadalong();
     const range=$('#seek');if(range){range.max=now.duration;range.value=position();}
     if($('#buffering'))$('#buffering').hidden=!now.audio||audio.readyState>=3||audio.error;
     if($('#clock')){$('#elapsed').textContent=time(position());$('#duration').textContent=time(now.duration);}
@@ -105,6 +190,7 @@ function playerPage(){
       <div class="radio-face"><p class="radio-series">${icon('headphones',19)} ${item.recording&&item.audio?'AI 合成朗读':item.audio?'普通话故事录音':'设备中文朗读'}</p>
         <h1>${html(item.title)}</h1>
         ${item.chapterTitle?pick('play-chapter','播放章节',item.tracks.map(r=>[r.recording,r.chapterTitle]),item.recording):''}
+        ${now.cues.length?'<section class="read-along" aria-label="跟读原文">'+now.cues.map(cue=>'<p>'+html(cue.text)+'</p>').join('')+'</section>':''}
         <div class="sound-track"><label class="sr-only" for="seek">播放进度</label><input id="seek" type="range" min="0" max="${now.duration}" step=".1" value="${position()}"><div id="clock" class="meta"><span id="elapsed"></span><span id="duration"></span></div></div>
         <div class="transport"><button data-act="rewind" aria-label="后退 10 秒">${icon('skip-back',32)}<small>后退</small></button>
         <button id="play-button" class="play-disc" data-act="toggle" aria-label="播放"><span class="show-play">${icon('play',32)}</span><span class="show-pause">${icon('pause',32)}</span></button>

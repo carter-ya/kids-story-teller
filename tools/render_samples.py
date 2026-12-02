@@ -5,6 +5,7 @@ Requires Python 3.12+, /usr/bin/swift, afconvert, and both voice IDs below.
 All temporary masters and intermediate segments stay under the system temp directory.
 """
 import array
+import json
 import math
 from pathlib import Path
 import re
@@ -101,7 +102,15 @@ def render_sample(slug, title, text, work):
     phrases = list(phrasing(slug, title, text))
     if ''.join(phrase[0] for phrase in phrases[1:]) != text.replace('\n\n', ''):
         raise ValueError(f'Text alignment failed for {title}')
+    timing = []
+    spoken_text = title + '\n\n' + text
+    offset = 0
     for i, (phrase, rate, pitch, pause) in enumerate(phrases):
+        start = spoken_text.index(phrase, offset)
+        if i:
+            # The player indexes JavaScript strings in UTF-16 code units.
+            timing.append([len(spoken_text[:start].encode('utf-16-le')) // 2, round(len(track) / RATE, 3)])
+        offset = start + len(phrase)
         stem = work / f'{slug}-{i}'
         caf = stem.with_suffix('.caf')
         wav = stem.with_suffix('.wav')
@@ -140,7 +149,7 @@ def render_sample(slug, title, text, work):
     peak_db = 20 * math.log10(peak / 32767)
     print(f'{slug}: {duration:.3f}s, peak {peak_db:.1f} dBFS, '
           f'voiced RMS {rms_db:.1f} dBFS, max quiet {longest / 100:.2f}s', flush=True)
-    return target, duration
+    return target, duration, timing
 
 
 def main():
@@ -155,10 +164,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix='story-narration-') as temp:
         rendered = []
         for slug, title, text in samples:
-            audio, duration = render_sample(slug, title, text, Path(temp))
+            audio, duration, timing = render_sample(slug, title, text, Path(temp))
             rendered.append((slug, audio))
-            pattern = rf'(id: "{slug}",[\s\S]*?duration: )[\d.]+'
-            metadata, count = re.subn(pattern, rf'\g<1>{duration:.3f}', metadata, count=1)
+            pattern = rf'(id: "{slug}",[\s\S]*?duration: )[\d.]+(?:,\n    timing: [^\n]+)?'
+            metadata, count = re.subn(pattern, rf'\g<1>{duration:.3f},\n    timing: {json.dumps(timing)}', metadata, count=1)
             if count != 1:
                 raise ValueError(f'Missing duration field for {slug}')
         for slug, audio in rendered:

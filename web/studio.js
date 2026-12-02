@@ -107,18 +107,23 @@ on('jump-draft',()=>{
   followOutput(reader);
 });
 on('finish-reading',()=>{render();scrollTo(0,0)});
+function coverJobKey(id){return 'cover:'+id}
+function storyProgress(s){
+  const jobs=[state.jobs[s.id],state.jobs[coverJobKey(s.id)]].filter(Boolean);
+  return jobs.map(job=>(job.title||s.title)+' · '+progressLabel(job,readingProgress.get(job))).join(' ／ ');
+}
 function showJobProgress(id,job,view){
   readingProgress.set(job,view);
   if(page==='create'){
     const row=document.getElementById('job-label-'+id);
-    if(row)row.textContent=progressLabel(job,view);
+    if(row)row.textContent=storyProgress(story(id));
     const title=row?.closest('.list-row')?.querySelector('h3');
-    if(title && view.title)title.textContent=view.title;
+    if(title && job.type==='write' && view.title)title.textContent=view.title;
   }
   if(page!=='edit'||routeId!==id)return;
   const status=$('[data-media-progress]');
-  if(status){status.textContent=(job.title||story(id).title)+' · '+progressLabel(job,view);return;}
-  if(!$('#job-reader'))return;
+  if(status){status.textContent=storyProgress(story(id));return;}
+  if(job.type!=='write'||!$('#job-reader'))return;
   updateReader(story(id),job,view);
 }
 function schedule(id){
@@ -142,7 +147,7 @@ function schedule(id){
 }
 function resumeJobs(){Object.keys(state.jobs).forEach(schedule)}
 function beginJob(s,type,voice,take,service){
-  if(state.jobs[s.id])return;
+  if(state.jobs[type==='cover'?coverJobKey(s.id):s.id])return;
   if(cloud)return cloudBegin(s,type,voice,take,service);
   const config=service||configsFor(type).find(c=>c.preferred)||configsFor(type)[0];
   const queued=Object.values(state.jobs).filter(j=>j.config===config?.id);
@@ -165,7 +170,7 @@ function quotaMessage(msg){
 on('dismiss',closeDialog);
 function library(){
   const stories=state.stories.filter(s=>(studioTab==='all'||(studioTab==='published'?s.published&&!s.archived:studioTab==='archive'?s.archived:!s.published&&!s.archived))&&(!libraryQuery||[s.title,s.series,s.idea].join(' ').includes(libraryQuery))&&(libraryChild==='all'||s.published?.kids.includes(libraryChild))).sort((a,b)=>b.updated-a.updated);
-  return stories.length?stories.map(s=>`<div class="list-row"><img class="thumb" src="${cover(s.cover)}" alt=""><div class="grow"><h3>${html(readingProgress.get(state.jobs[s.id])?.title||s.title)}</h3><small id="job-label-${html(s.id)}">${state.jobs[s.id]?html(progressLabel(state.jobs[s.id],readingProgress.get(state.jobs[s.id]))):s.writeError?'写作中断':s.archived?'已归档':s.published?shelfEdition(s).label:'草稿'}${s.series?' · '+html(s.series):''}</small></div>${act('edit','打开','secondary',s.id)}</div>`).join(''):empty('这里还没有故事','写下一句话，或者导入已有的故事。');
+  return stories.length?stories.map(s=>`<div class="list-row"><img class="thumb" src="${cover(s.cover)}" alt=""><div class="grow"><h3>${html(readingProgress.get(state.jobs[s.id])?.title||s.title)}</h3><small id="job-label-${html(s.id)}">${html(storyProgress(s))||(s.writeError?'写作中断':s.archived?'已归档':s.published?shelfEdition(s).label:'草稿')}${s.series?' · '+html(s.series):''}</small></div>${act('edit','打开','secondary',s.id)}</div>`).join(''):empty('这里还没有故事','写下一句话，或者导入已有的故事。');
 }
 function studio(){
   return `<div class="wrap section-page writing-desk">${coach(2)}${title('写故事','记下一个点子，或把写好的稿子带来。')}<div class="desk-spread"><section class="card manuscript"><div class="row between"><h2>${importMode?'导入故事':'今晚想讲什么？'}</h2>${act('mode',importMode?'从一个想法开始':'导入已有故事','light')}</div>
@@ -209,7 +214,8 @@ function manuscriptChapters(text){
 let editingChapter=null;
 function replaceChapter(text,section,body){
   if(!section)return body;
-  return text.slice(0,section.start)+(section.start?'\n\n':'')+body+(section.end<text.length?'\n\n':'')+text.slice(section.end);
+  const content=!body&&section.blank!==undefined?section.blank:section.prefix+body+section.suffix;
+  return text.slice(0,section.start)+content+text.slice(section.end);
 }
 function narrationTake(s){
   const section=editingChapter;
@@ -233,7 +239,7 @@ function coverError(s,key,message){
 on('cover-options',scope=>{
   const s=story(routeId),ch=scope==='chapter'?editingChapter:null;
   if(!storeForm())return;
-  const key=ch?.key,job=state.jobs[s.id],drawing=job?.type==='cover'&&job.coverChapter===key;
+  const key=ch?.key,job=state.jobs[coverJobKey(s.id)],drawing=job&&job.coverChapter===key;
   const art=key?s.chapterCovers?.[key]?.id:s.cover;
   const choices=[...(ch?[['','沿用书封 · 无需生成','flower']]:[]),...covers];
   if(art?.startsWith('cover-'))choices.push([art,'当前图片','flower']);
@@ -298,22 +304,18 @@ function refreshShelfStatus(s,selectedOnly=false){
   });
 }
 function chapterBadges(s,ch,index,edition){
-  const job=state.jobs[s.id],art=s.chapterCovers?.[ch.key];
-  const takes=s.recordings.filter(r=>r.chapter===index);
-  const current=takes.some(r=>r.text===ch.text.trim());
-  const live=edition.byChapter.get(index);
-  const drawing=job?.type==='cover'&&job.coverChapter===ch.key;
-  const recording=job?.type==='voice'&&job.chapter===index;
+  const art=s.chapterCovers?.[ch.key];
+  const current=s.recordings.some(r=>r.chapter===index&&r.text===ch.text.trim());
   const labels={generated:'已生成章封',uploaded:'已上传章封',theme:'自选章封'};
-  return studioBadge(drawing?'绘图中':s.chapterCoverErrors?.[ch.key]?'绘图失败':art?labels[art.source]||'独立章封':'沿用书封')+
-    studioBadge(recording?'配音中':s.failedChapters?.[index]?'配音中断':current?'已有配音':takes.length?'配音待更新':'未配音')+
-    studioBadge(live?.changes.length?'待更新上架':live?'已上架':'未上架');
+  return (art?studioBadge(labels[art.source]||'独立章封'):'')+
+    (current?studioBadge('已有配音'):'')+
+    (edition.byChapter.has(index)?studioBadge('已上架'):'');
 }
 on('badge-legend',()=>{
   const groups=[
-    ['封面',['沿用书封','已生成章封','已上传章封','自选章封','独立章封','绘图中','绘图失败']],
-    ['配音',['未配音','配音中','已有配音','配音待更新','配音中断']],
-    ['书架',['已上架','待更新上架','未上架','草稿','已归档']],
+    ['封面',['已生成章封','已上传章封','自选章封','独立章封']],
+    ['配音',['已有配音']],
+    ['书架',['已上架','待更新上架','草稿','已归档']],
     ['声音分类',['男声','女声','中性声','童声·男','童声·女','设备音色']]
   ];
   const rows=groups.map(([group,labels])=>'<h3>'+group+'</h3><ul>'+labels.map(label=>'<li><span aria-hidden="true">'+studioBadge(label)+'</span>'+label+'</li>').join('')+'</ul>').join('');
@@ -339,14 +341,15 @@ function mediaPanel(s,selected){
   const error=ch?s.chapterCoverErrors?.[ch.key]:null;
   return '<h2>'+(ch?'本章配音':'故事配音')+'</h2>'+pick('voice','声音',voiceChoices(),selected||sessionStorage.getItem('voice-'+s.id)||state.prefs[state.kid]?.voice)+
     '<div class="actions">'+act('short-preview','试听一句')+act('record',ch?'生成本章朗读':'生成朗读','primary')+'</div>'+
-    '<small data-record-info></small><p class="media-progress" data-media-progress role="status">'+(job?html(job.title||s.title)+' · '+html(progressLabel(job,readingProgress.get(job))):html(s.batchNotice||''))+'</p>'+
+    '<small data-record-info></small><p class="media-progress" data-media-progress role="status">'+html(storyProgress(s)||s.batchNotice||'')+'</p>'+
     (failed?'<p>'+html(failed.error||'上次朗读生成中断。')+'</p>'+(cloud&&failed.retryable!==false&&failed.actor===cloudAdult&&!job?act('retry-voice','继续生成剩余片段'):''):'')+
     recordingRows(s,s.recordings.filter(r=>r.chapter===ch?.index))+
-    (ch?'<div class="chapter-art"><img src="'+html(cover(chapterArt(s,ch)))+'" alt="本章封面"><div><h3>章节封面</h3>'+act('cover-options','更换封面','light','chapter')+'</div></div>':'')+
+    (ch?'<div class="chapter-art"><button type="button" class="chapter-thumbnail" data-act="cover-options" data-id="chapter" aria-label="查看或更换章封"><img src="'+html(cover(chapterArt(s,ch)))+'" alt="本章封面"></button><div><h3>章节封面</h3>'+act('cover-options','更换封面','light','chapter')+'</div></div>':'')+
     (error?'<p role="status">'+html(error)+'</p>':'');
 }
 function refreshMedia(s,voice){
   if(page!=='edit'||routeId!==s.id||!$('.editor-voice'))return;
+  hideCoverPreview();
   const selected=voice||$('.editor-voice [name=voice]')?.value;
   $('.editor-voice').innerHTML=mediaPanel(s,selected);
   $('.book-heading img').src=cover(s.cover);
@@ -363,6 +366,12 @@ function editor(){
   const edition=shelfEdition(s,chapters);
   const index=Math.min(Number(sessionStorage.getItem('chapter-'+s.id))||0,chapters.length-1);
   editingChapter=chapters[index]?{...chapters[index],index}:null;
+  if(editingChapter){
+    const section=editingChapter,raw=s.text.slice(section.start,section.end);
+    if(!section.text)section.blank=raw;
+    section.prefix=raw.match(/^\s*/)[0]||(section.start?'\n':'');
+    section.suffix=section.text?raw.match(/\s*$/)[0]:section.end<s.text.length?'\n':'';
+  }
   const contents=chapters.length?`<nav class="chapter-nav" aria-label="章节目录"><div class="chapter-nav-title"><h2>章节目录</h2><button type="button" data-act="badge-legend" aria-label="查看状态图例" title="查看状态图例">${icon('help',16)}</button></div>
     <div class="chapter-list">${chapters.map((ch,i)=>`<button type="button" data-act="select-chapter" data-id="${i}" ${i===index?'aria-current="true"':''}><span class="chapter-name">${html(ch.title)}</span><span class="chapter-badges" data-chapter-badges="${i}">${chapterBadges(s,ch,i,edition)}</span></button>`).join('')}</div></nav>`:'';
   const earlier=s.recordings.filter(r=>r.chapter!==editingChapter?.index && !chapters[r.chapter]);
@@ -375,7 +384,7 @@ function editor(){
   ${area('text','正文',editingChapter?.text??s.text,16)}<small class="word-count" data-word-count title="汉字逐字计，英文单词和数字串各计一字">${manuscriptWords(editingChapter?.text??s.text)} 字</small>
   <small id="save-state">${cloud?'草稿自动同步到家庭书架':'草稿自动保存于当前浏览器'}</small><details><summary>系列与版本</summary>${input('series','系列',s.series)}
   <div class="check-list">${s.versions.map((v,i)=>act('restore','恢复「'+html(v.title)+'」 · '+new Date(v.at).toLocaleTimeString(),'secondary',String(i))).join('')||'保存版本后可在这里恢复。'}</div></details>
-  <p role="status" ${s.writeError?'':'hidden'}>${html(s.writeError)}</p><div class="actions">${submitBtn('保存版本')}${act('rewrite','改写一段','secondary')}${s.failedWrite&&s.failedWrite.actor===cloudAdult?act('retry-write','继续写作（已完成 '+Number(s.failedWrite.completed)+' 章）','primary'):!s.text?act('regen','生成草稿','secondary'):''}</div></form></div>
+  <p role="status" ${s.writeError?'':'hidden'}>${html(s.writeError)}</p><div class="actions"><button type="submit" class="primary" ${canSaveVersion(s)?'':'disabled'}>保存版本</button>${act('rewrite','改写一段','secondary')}${s.failedWrite&&s.failedWrite.actor===cloudAdult?act('retry-write','继续写作（已完成 '+Number(s.failedWrite.completed)+' 章）','primary'):!s.text?act('regen','生成草稿','secondary'):''}</div></form></div>
   <aside class="card editor-voice">${mediaPanel(s)}</aside></div>
   ${earlier.length?'<details class="card"><summary>其他已存录音</summary>'+recordingRows(s,earlier)+'</details>':''}</div>`;
 }
@@ -406,19 +415,37 @@ function storeForm(){
     $('#save-state').textContent='章名最多 '+chapterTitleLimit+' 个字符，请缩短后保存。';return false;
   }
   const text=editingChapter?.text===body?s.text:replaceChapter(s.text,editingChapter,body);
-  if(used()+bytes(text)+bytes(series)-bytes(s.text)-bytes(s.series)>limitBytes){notify('空间不足，新输入仍在编辑框内。');return false;}
+  if(text===s.text&&series===s.series)return true;
+  // Keep the unedited manuscript as the comparison point until its first explicit version.
+  const base=text!==s.text&&!s.versions.length&&!s.versionBase?{title:s.title,text:s.text}:null;
+  if(used()+bytes(text)+bytes(series)-bytes(s.text)-bytes(s.series)+(base?bytes(JSON.stringify(base))+16:0)>limitBytes){
+    notify('空间不足，新输入仍在编辑框内。');return false;
+  }
+  if(base)s.versionBase=base;
   if(editingChapter && text!==s.text){
     editingChapter.end+=text.length-s.text.length;
     editingChapter.text=body;
   }
   if(text!==s.text)delete s.batchNotice;
-  Object.assign(s,{text,series,updated:Date.now()});save();return true;
+  Object.assign(s,{text,series,updated:Date.now()});
+  if(s.versionBase&&sameManuscript(s,s.versionBase))delete s.versionBase;
+  save();return true;
+}
+function sameManuscript(a,b){return a.title===b.title&&a.text===b.text}
+function canSaveVersion(s){
+  if(!s.title.trim()||!s.text.trim())return false;
+  if(s.versions.length)return !s.versions.some(v=>sameManuscript(s,v));
+  return !!s.versionBase&&!sameManuscript(s,s.versionBase);
 }
 function snapshot(s,next=s){
-  const version={title:s.title,text:s.text,at:Date.now()};
+  if(next!==s&&sameManuscript(s,next))return;
+  const version=s.versions.some(v=>sameManuscript(s,v))?null:{title:s.title,text:s.text,at:Date.now()};
   const delta=bytes(JSON.stringify([next.title,next.text]))-bytes(JSON.stringify([s.title,s.text]));
-  if(used()+bytes(JSON.stringify(version))+1+delta>limitBytes)throw Error('空间不足，请先整理旧版本。');
-  s.versions.unshift(version);s.title=next.title;s.text=next.text;save();
+  const added=(version?bytes(JSON.stringify(version))+1:0)-(s.versionBase?bytes(JSON.stringify(s.versionBase)):0);
+  if(used()+added+delta>limitBytes)throw Error('空间不足，请先整理旧版本。');
+  if(version)s.versions.unshift(version);
+  delete s.versionBase;
+  s.title=next.title;s.text=next.text;s.updated=Date.now();save();
 }
 pages.set('create',studio);pages.set('edit',editor);
 on('mode',()=>{importMode=!importMode;render()});on('prompt',id=>{const field=$('[name=idea]');field.value=id;field.dispatchEvent(new Event('input',{bubbles:true}));field.focus()});
@@ -426,7 +453,10 @@ on('edit',id=>go('edit',id));on('studio-filter',id=>{studioTab=id;render()});
 document.addEventListener('input',e=>{
   if(e.target.closest('#new-story')){const key={title:'import-title',body:'import-body',idea:'story-idea'}[e.target.name];if(key&&!cloud)sessionStorage.setItem(key,e.target.value);}
   if(e.target.matches('#edit-form [name=text]'))$('[data-word-count]').textContent=manuscriptWords(e.target.value)+' 字';
-  if(e.target.closest('#edit-form')&&storeForm()){
+  if(e.target.closest('#edit-form')){
+    const stored=storeForm();
+    $('#edit-form [type=submit]').disabled=!stored||!canSaveVersion(story(routeId));
+    if(!stored)return;
     $('#save-state').textContent=cloud?'正在同步草稿…':'已保存草稿';
     const s=story(routeId);updateRecordButton(s);
     refreshShelfStatus(s,true);
@@ -466,7 +496,7 @@ function revealChapter(){
   if(item.top<box.top)list.scrollTop+=item.top-box.top;
   else if(item.bottom>box.bottom)list.scrollTop+=item.bottom-box.bottom;
 }
-forms.set('edit-form',()=>{if(!storeForm())return;const s=story(routeId);if(!s.title.trim()||!s.text.trim())throw Error('请补全标题与正文。');snapshot(s);render();notify('版本已保存。')});
+forms.set('edit-form',()=>{if(!storeForm())return;const s=story(routeId);if(!canSaveVersion(s))return;snapshot(s);render();notify('版本已保存。')});
 on('restore',index=>confirmAction('恢复此版本？','当前稿件会先保存为一个版本。','恢复',()=>{const s=story(routeId),v=s.versions[Number(index)];snapshot(s,v);render()}));
 on('regen',()=>withService('write',()=>beginJob(story(routeId),'write')));
 function rewriteParagraph(){
@@ -633,7 +663,7 @@ on('publish',rid=>{
 on('drop-record',id=>{const s=story(routeId);if(publishedIds(s).includes(id)){notify('请先撤回发布，再删除这版朗读。');return;}confirmAction('删除这版朗读？','稿件和其他朗读会保留。','删除',()=>{s.recordings=s.recordings.filter(r=>r.id!==id);save();render()})});
 on('archive',()=>{const s=story(routeId);s.archived=!s.archived;save();render()});
 on('unpublish',()=>confirmAction('从孩子书架撤回？','家长仍然可以编辑和重新发布。','撤回',()=>{story(routeId).published=null;stopPlayback();save();render()}));
-on('delete-story',()=>confirmAction('删除整篇作品？','稿件、所有版本及朗读都会删除。','确认删除',()=>{const id=routeId;state.stories=state.stories.filter(s=>s.id!==id);delete state.jobs[id];if(now?.id===id)stopPlayback();save();go('create')}));
+on('delete-story',()=>confirmAction('删除整篇作品？','稿件、所有版本及朗读都会删除。','确认删除',()=>{const id=routeId;state.stories=state.stories.filter(s=>s.id!==id);delete state.jobs[id];delete state.jobs[coverJobKey(id)];if(now?.id===id)stopPlayback();save();go('create')}));
 on('sequel',()=>{const s=story(routeId);if(state.stories.length>=100){quotaMessage('书架已满。');return;}const next=makeStory(s.title+' · 下一集','',s.series||s.title);next.cover=s.cover;next.idea='续写《'+s.title+'》：'+s.text.slice(-90);state.stories.unshift(next);save();go('edit',next.id)});
 function download(name,content,type){const url=URL.createObjectURL(new Blob([content],{type}));const link=document.createElement('a');link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 on('export',()=>{const s=story(routeId);download((s.title||'故事')+'.txt',s.title+'\n\n'+s.text,'text/plain;charset=utf-8')});

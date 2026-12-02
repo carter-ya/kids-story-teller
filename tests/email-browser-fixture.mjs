@@ -6,7 +6,7 @@ import {Miniflare,Response as FixtureResponse,WebSocketPair,convertV4MiniflareOp
 
 export async function emailBrowserFixture(){
   const inbox=new Map(),narrated=[],voices=[],images=[],briefInputs=[];
-  let failOnce;
+  let failOnce,coverReady,finishCover=()=>{};
   let growDraft,advanceDraft,finishDraft,finishRevision,finishNarration;
   let voiceReady=new Promise(resolve=>{finishNarration=resolve;});
   const moreLines=new Promise(resolve=>{growDraft=resolve;});
@@ -33,7 +33,7 @@ export async function emailBrowserFixture(){
       }
       if(request.url==='https://api.openai.com/v1/models')return Response.json({error:{code:'insufficient_permissions'}},{status:403});
       if(request.url==='https://api.openai.com/v1/images/generations'){
-        images.push(await request.json());
+        images.push(await request.json());await coverReady;
         return Response.json({data:[{b64_json:readFileSync('web/assets/fox.webp').toString('base64')}]});
       }
       if(request.url.startsWith('https://api.deepseek.com/v1/tools/tts?')){
@@ -111,8 +111,8 @@ export async function emailBrowserFixture(){
         }
       }
     }
-    return {url:(await mf.ready).href,narrated,voices,images,briefInputs,failVoiceOnce:text=>{failOnce=text;},holdNarration:()=>{voiceReady=new Promise(resolve=>{finishNarration=resolve;});},finishNarration:()=>finishNarration(),growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
+    return {url:(await mf.ready).href,narrated,voices,images,briefInputs,holdCover:()=>{coverReady=new Promise(resolve=>{finishCover=resolve;});},finishCover:()=>finishCover(),failVoiceOnce:text=>{failOnce=text;},holdNarration:()=>{voiceReady=new Promise(resolve=>{finishNarration=resolve;});},finishNarration:()=>finishNarration(),growDraft,advanceDraft,finishDraft,finishRevision,code:email=>inbox.get(email),
       advanceCooldown:()=>db.prepare("UPDATE email_send_limits SET expires=0 WHERE bucket LIKE 'cooldown:%'").run(),
-      close:()=>{finishNarration();growDraft();advanceDraft();finishDraft();finishRevision();return mf.dispose();}};
+      close:()=>{finishCover();finishNarration();growDraft();advanceDraft();finishDraft();finishRevision();return mf.dispose();}};
   }catch(error){await mf.dispose();throw error;}
 }
