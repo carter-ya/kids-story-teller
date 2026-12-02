@@ -21,6 +21,7 @@ function publicJob(j) {
   return {id:j.id,status:j.status,completed:j.completed||0,chapters:j.chapter_count||0,
     retryable:!!j.input && (j.kind==='voice' || !!j.outline),kind:j.kind,bytes:j.bytes,mediaBytes:j.family_media,
     duration:j.kind==='voice'?Math.max(0,(j.bytes-44)/48000):0,
+    timing:j.kind==='voice'&&done&&j.result?.startsWith('[')?JSON.parse(j.result):undefined,
     phase:writing && !done ? j.writing_phase : undefined,
     currentChapter:outline?.chapters[j.completed]?.title,
     savedText:outline ? j.result : undefined,
@@ -120,7 +121,9 @@ export async function runJob(env,{family,id}){
       return;
     }
     if(job.kind==='voice'){
+      const timing=[];
       const checkpoints={
+        onPart(offset,seconds){timing.push([offset,seconds])},
         async load(i){
           const object=await env.FILES.get(partKey(family,id,i));
           requireValue(object,503,'已保存的片段暂时不可读。');
@@ -133,6 +136,7 @@ export async function runJob(env,{family,id}){
         }
       };
       const blob=await narrate(job,key,fetch,checkpoints);bytes=blob.size;
+      if(timing.length)result=JSON.stringify(timing);
       await env.FILES.put(objectKey(family,id),blob,{httpMetadata:{contentType:'audio/wav'}});
     }else{
       // Submission and explicit retry already reserve one provider call.
