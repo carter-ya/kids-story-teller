@@ -40,6 +40,16 @@ try {
   async function reload(){const before=await js('performance.timeOrigin');await send('Page.reload');await until(async()=>{const after=await js('performance.timeOrigin');return after!==before;},'fresh document');}
   const exists=selector=>until(()=>js('!!document.querySelector('+JSON.stringify(selector)+')'),selector);
   async function click(selector){await exists(selector);await js('document.querySelector('+JSON.stringify(selector)+').click()');}
+  async function hover(selector){
+    const point=await js(`(()=>{
+      const el=document.querySelector(${JSON.stringify(selector)});
+      el.scrollIntoView({block:'center'});
+      const r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+      if(!el.contains(document.elementFromPoint(x,y)))throw Error('Hover target is covered');
+      return {x,y};
+    })()`);
+    await send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+  }
   async function pressAt(selector,touch=false){
     const point=await js(`(()=>{
       const el=document.querySelector(${JSON.stringify(selector)});
@@ -81,9 +91,31 @@ try {
   assert.equal(await js("document.querySelector('.mast nav').hidden"),true);
   await click('[data-act=browse-samples]');
   await until(()=>js("document.querySelector('.sample-shelf').getBoundingClientRect().top<innerHeight/2"),'sample navigation');
-  await click('[data-act=guest-listen]');
+  const sampleCover='.sample-shelf .cover[data-id=fox]';
+  await hover(sampleCover);
+  assert.equal(await js("document.querySelector('#cover-preview').hidden"),true);
+  await pressAt(sampleCover);
   await until(()=>js('document.querySelector("audio").currentTime>0'),'guest sample playback');
   await exists('#play-button[data-playing=true] .show-pause svg');
+  const activeLine=()=>js("document.querySelector('.read-along [aria-current=true]')?.textContent");
+  await until(async()=>(await activeLine())?.startsWith('最后一扇窗'),'read along after the spoken title');
+  await click('#play-button');await exists('#play-button[data-playing=false]');
+  // Static test hosts may stream assets without HTTP range support.
+  // Use the identical media bytes for the seek controls in that case.
+  await js(`(async()=>{
+    if(audio.seekable.length&&audio.seekable.end(0)>29)return;
+    const url=URL.createObjectURL(await (await fetch(audio.currentSrc)).blob());
+    const ready=new Promise(resolve=>audio.addEventListener('canplay',resolve,{once:true}));
+    audio.src=url;await ready;URL.revokeObjectURL(url);
+  })()`);
+  await js('seek(28.9)');
+  assert.equal(await activeLine(),'晚安。');
+  await click('[data-act=rewind]');
+  assert.match(await activeLine(),/今晚的月亮/);
+  await click('[data-act=forward]');
+  assert.equal(await activeLine(),'晚安。');
+  assert.equal(await js("document.querySelector('.transcript').open"),false);
+  await js('seek(0)');await click('#play-button');
   await captureDesign('player');
   await click('.transcript summary');
   await captureDesign('letter');
@@ -157,20 +189,21 @@ try {
     assert.ok(await js("document.querySelector('.chapter-list').scrollTop>0 && document.querySelector('.chapter-list [aria-current]').dataset.id==='23'"));
     await send('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:true});
     assert.ok(await js("document.documentElement.scrollWidth<=innerWidth && document.querySelector('.chapter-nav').getBoundingClientRect().right<=document.querySelector('[name=text]').getBoundingClientRect().left"));
-    assert.ok(await js(`(()=>{
-      const marks=[...document.querySelectorAll('.chapter-list [aria-current] .chapter-badge svg')].map(svg=>svg.getBoundingClientRect());
-      return marks.length===3 && marks.every(rect=>rect.width>=16 && rect.top===marks[0].top);
-    })()`));
+    assert.equal(await js("document.querySelectorAll('.chapter-list .chapter-badge').length"),0);
     await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     const bookId=await js("routeId"),original=await js("story(routeId).text");
     await click('[data-act=select-chapter][data-id="1"]');
     const second=await js("document.querySelector('[name=text]').value");
     assert.equal(second,await js("manuscriptChapters(story(routeId).text)[1].text"));
     assert.ok(second.length<4000 && !second.includes('第3章'));
+    assert.ok(await js("document.querySelector('#edit-form [type=submit]').disabled"));
+    await fill('[name=text]',second+'星星');await fill('[name=text]',second);
+    assert.ok(await js("document.querySelector('#edit-form [type=submit]').disabled"));
     await fill('[name=text]','小兔在第二站下车。');
     assert.equal(await js("story(routeId).text"),original.replace('第2章 第2站\n\n'+second,'第2章 第2站\n\n小兔在第二站下车。'));
     await js('flushCloud()');await reload();await exists('.chapter-list');
     assert.equal(await js("document.querySelector('[name=text]').value"),'小兔在第二站下车。');
+    assert.equal(await js("document.querySelector('#edit-form [type=submit]').disabled"),false);
     assert.equal(await js("document.querySelector('[data-word-count]').textContent"),'8 字');
     await click('[data-act=rename-book]');await fill('#dialog [name=name]','星'.repeat(49));
     await click('#dialog-actions [type=submit]');assert.match(await js("document.querySelector('#dialog-error').textContent"),/48/);
@@ -244,7 +277,8 @@ try {
     await until(()=>fixture.narrated.length===1,'voice request started');
     await click('[data-act=select-chapter][data-id="0"]');await js('flushCloud()');await reload();await exists('#edit-form');
     assert.equal(await js("document.querySelector('[data-act=record]').disabled"),true);
-    assert.match(await js("document.querySelectorAll('[data-chapter-badges]')[1].textContent"),/配音中/);
+    assert.equal(await js("document.querySelectorAll('[data-chapter-badges]')[1].textContent"),'');
+    await click('.book-art');await exists('[data-act=generate-cover]');await click('#dialog [data-close]');
     await js("document.querySelector('[name=text]').focus()");
     fixture.finishNarration();
     await until(()=>js("!state.jobs[routeId]"),'voice completed while reading another chapter');
@@ -275,7 +309,7 @@ try {
     const coverPath=await js("document.querySelector('.book-heading img').getAttribute('src')");
     assert.equal(await js("fetch("+JSON.stringify(coverPath)+").then(r=>r.headers.get('content-type'))"),'image/webp');
     assert.equal(await js("document.querySelector('.chapter-art img').getAttribute('src')"),coverPath);
-    assert.match(await js("document.querySelector('.chapter-list [aria-current] .chapter-badges').textContent"),/沿用书封.*已有配音.*未上架/);
+    assert.equal(await js("document.querySelector('.chapter-list [aria-current] .chapter-badges').textContent"),'已有配音');
     await click('.chapter-art [data-act=cover-options]');await click('#dialog-actions [type=submit]');
     assert.equal(fixture.images.length,1);
     await click('[data-act=publish]');await click('#dialog-actions [type=submit]');await js('flushCloud()');
@@ -287,9 +321,22 @@ try {
     await click('#dialog-actions [type=submit]');
     await until(()=>js("document.querySelector('.chapter-list [aria-current] .chapter-badges').textContent.includes('已生成章封')"),'generated chapter cover');
     const chapterPath=await js("document.querySelector('.chapter-art img').getAttribute('src')");
+    for(const [selector,path] of [['.book-art',coverPath],['.chapter-thumbnail',chapterPath]]){
+      await hover(selector);
+      await exists('#cover-preview:not([hidden])');
+      assert.ok(await js(`(()=>{
+        const img=document.querySelector('#cover-preview'),style=getComputedStyle(img);
+        const width=img.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+        const height=img.clientHeight-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom);
+        return Math.abs(height-width*img.naturalHeight/img.naturalWidth)<=1;
+      })()`),'preview frame follows the cover aspect ratio');
+      assert.ok(await js(`(()=>{const img=document.querySelector('#cover-preview'),r=img.getBoundingClientRect();return img.src===new URL('${path}',location.href).href&&r.width>200&&r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()`));
+      await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:0,y:0});
+      await exists('#cover-preview[hidden]');
+    }
     assert.notEqual(chapterPath,coverPath);assert.equal(fixture.images.length,2);
     await js('flushCloud()');await reload();await exists('.chapter-list');
-    assert.match(await js("document.querySelector('.chapter-list [aria-current] .chapter-badges').textContent"),/待更新上架/);
+    assert.match(await js("document.querySelector('.chapter-list [aria-current] .chapter-badges').textContent"),/已有配音.*已上架/);
     assert.match(await js("document.querySelector('[data-chapter-shelf-notice]').textContent"),/章封已更改/);
     assert.match(await js("document.querySelector('[data-book-shelf-status]').textContent"),/1 章待更新上架/);
     assert.equal(await js("listed().find(b=>b.id===routeId).tracks[0].cover"),coverPath);
@@ -308,10 +355,10 @@ try {
     assert.equal(await js("document.querySelector('[data-chapter-shelf-notice]').textContent"),'');
     assert.match(await js("document.querySelector('.chapter-list [aria-current] .chapter-badges').textContent"),/已有配音.*已上架/);
     if(process.env.STORY_DESIGN_SHOTS)await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
-    await click('[data-act=badge-legend]');assert.match(await js("document.querySelector('.badge-legend').innerText"),/沿用书封/);
+    await click('[data-act=badge-legend]');assert.match(await js("document.querySelector('.badge-legend').innerText"),/已生成章封/);
     assert.ok(await js(`Array.from(document.querySelectorAll('.chapter-badge')).every(b=>
       b.querySelector('svg[aria-hidden=true] path') && !b.querySelector('.story-icon-sparkle') && b.querySelector('.sr-only')?.textContent===b.title)`));
-    assert.equal(await js("document.querySelectorAll('.badge-legend svg').length"),23);
+    assert.equal(await js("document.querySelectorAll('.badge-legend svg').length"),15);
     await captureDesign('chapter-stamps');
     await click('#dialog-actions [type=submit]');
     if(process.env.STORY_DESIGN_SHOTS){await send('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});await js('scrollTo(0,0)');await until(()=>js("!document.querySelector('#notice').textContent"),'cleared publication notice');await captureDesign('chapter-recording');}
@@ -325,16 +372,29 @@ try {
     assert.equal(await js("fetch("+JSON.stringify(coverPath)+").then(r=>r.status)"),200);
     assert.equal(await js("document.querySelector('.cover[data-id='+CSS.escape(state.stories[0].id)+'] img').getAttribute('src')"),coverPath);
     assert.equal(await js("state.stories[0].recordings[0].title"),'第2章 星光车站');
-    await click('.cover[data-id="'+bookId+'"]');await exists('[name=play-chapter]');
+    const shelfCover='.cover[data-id="'+bookId+'"]';
+    for(const selector of ['.hero-art',shelfCover]){
+      await hover(selector);
+      assert.equal(await js("document.querySelector('#cover-preview').hidden"),true);
+    }
+    await pressAt(shelfCover);await exists('[name=play-chapter]');
     await until(()=>js("audio.currentTime>0"),'published chapter audio');
     assert.equal(await js("document.querySelector('.record-sleeve img').getAttribute('src')"),chapterPath);
     assert.equal(await js("document.querySelector('.letter-text').textContent"),'小兔在第二站下车。');
     await click('[data-nav=create]');await verifyMailbox(owner);await exists('#new-story');
     await click('[data-nav=create]');await click('[data-act=edit][data-id="'+bulkBook+'"]');
+    fixture.holdCover();
+    await click('.book-art');await click('[data-act=generate-cover]');await click('[data-manual-brief]');
+    await fill('[name=description]','小兔坐在窗边。');await click('#dialog-actions [type=submit]');
+    await until(()=>fixture.images.length===3,'book cover in progress');
+    assert.equal(await js("document.querySelector('[data-act=record]').disabled"),false);
     fixture.failVoiceOnce('天上的星星回应小兔。');
     await click('[data-act=record-all]');await click('[aria-controls=pick-batchVoice-options]');await click('#pick-batchVoice-options [data-value="小小探险家"]');
     assert.match(await js("document.querySelector('[data-batch-estimate]').textContent"),/待配音 2 章/);
     await click('#dialog-actions [type=submit]');await js('flushCloud()');await reload();await exists('#edit-form');
+    assert.ok(await js("state.jobs[coverJobKey(routeId)]?.type==='cover'"));
+    fixture.finishCover();
+    await exists('.book-heading img[src^="/api/covers/"]');
     await until(()=>js("story(routeId).failedChapters?.[1] && !state.jobs[routeId]"),'batch paused at failed second chapter');
     assert.equal(await js("story(routeId).recordings.length"),1);
     await click('[data-act=record-all]');assert.match(await js("document.querySelector('[data-batch-estimate]').textContent"),/复用 1 章，待配音 1 章/);
@@ -346,6 +406,18 @@ try {
     await click('#dialog-actions [type=submit]');assert.equal(fixture.narrated.length,4);
     await click('[data-act=publish-all]');await click('#dialog-actions [type=submit]');
     assert.deepEqual(await js(`(()=>{const b=story(${JSON.stringify(bulkBook)});return b.published.tracks.map(id=>b.recordings.find(r=>r.id===id).chapter)})()`),[0,1]);
+    const trackIds=await js(`story(${JSON.stringify(bulkBook)}).published.tracks`);
+    for(const background of [false,true]){
+      await click('[data-nav=shelf]');await click('.cover[data-id="'+bulkBook+'"]');
+      await click('[aria-controls=pick-play-chapter-options]');await click('#pick-play-chapter-options [data-value="'+trackIds[0]+'"]');
+      if(background)await click('[data-act=back-shelf]');
+      await until(()=>js(`now?.recording===${JSON.stringify(trackIds[1])} && !audio.paused`),'automatic second chapter');
+      assert.equal(await js("page"),background?'shelf':'player');
+      assert.equal(await js(background?"document.querySelector('.mini-story strong').textContent":"document.querySelector('.letter-text').textContent"),background?'第2章 晚安':'天上的星星回应小兔。');
+      assert.equal(await js(background?"document.querySelector('.mini-line').textContent":"document.querySelector('.read-along [aria-current]').textContent"),'天上的星星回应小兔。');
+      await until(()=>js("audio.paused && !isPlaying"),'stop at the end of the book');
+      assert.equal(await js("now.recording"),trackIds[1]);
+    }
     // Editing an existing service keeps its ID, even when the provider changes.
     fixture.failVoiceOnce('小兔轻声说晚安。');
     await click('[data-nav=create]');await click('[data-act=edit][data-id="'+bulkBook+'"]');
@@ -384,7 +456,7 @@ try {
     assert.equal(fixture.narrated.length,beforeRevocation+1);
     await click('[data-act=erase-family]');await fill('[name=confirm]','删除整个家庭');await click('#dialog-actions [type=submit]');await exists('.welcome');
     assert.equal(await js('signedIn'),false);assert.deepEqual(errors,[]);
-    console.log('PASS · cloud household creation, onboarding, 24-chapter writing, book and chapter renaming, word counts, voice categories, resumable whole-book narration, ordered bulk publication, synopsis-based book and chapter covers on the child shelf, chapter editing and persistence, child isolation, adult login, one-time invitation, removal, archive permissions and confirmed erasure');
+    console.log('PASS · cloud household creation, onboarding, 24-chapter writing, book and chapter renaming, version change detection, word counts, voice categories, resumable whole-book narration, ordered bulk publication, concurrent cover and voice recovery, cover previews, automatic chapter playback in both players, chapter editing and persistence, child isolation, adult login, one-time invitation, removal, archive permissions and confirmed erasure');
   }else{
   await click('#sign-in');
   await click('#dialog-actions [type=submit]');await exists('#guide-family');
@@ -397,7 +469,15 @@ try {
   await click('#dialog-actions [type=submit]');await exists('#edit-form');
   assert.match(await js("document.querySelector('.coach').textContent"),/3 \/ 5/);
   assert.equal(await js("document.querySelector('[data-book-title]').textContent"),'小狐狸的羽毛来信');
+  const saveDisabled=()=>js("document.querySelector('#edit-form [type=submit]').disabled");
+  assert.ok(await saveDisabled());
+  const unedited=await js("story(routeId).text");
+  await fill('[name=text]',unedited+'晚安。');assert.equal(await saveDisabled(),false);
+  await fill('[name=text]',unedited);assert.ok(await saveDisabled());
   await fill('[name=text]','小狐狸在云朵上吃晚餐。晚安。');await click('#edit-form [type=submit]');
+  assert.ok(await saveDisabled());
+  await js("document.querySelector('#edit-form').requestSubmit()");
+  assert.equal(await js('story(routeId).versions.length'),1);
   await click('[data-act=record]');await click('#dialog-actions [type=submit]');await click('[data-act=record]');
   await exists('[data-media-progress]');assert.equal(await js("document.querySelector('[name=text]').value"),'小狐狸在云朵上吃晚餐。晚安。');
   await exists('[data-act=publish]');assert.match(await js("document.querySelector('.coach').textContent"),/4 \/ 5/);await click('[data-act=publish]');await click('#dialog-actions [type=submit]');
@@ -432,10 +512,26 @@ try {
   assert.equal(await js("listed().find(b=>b.id===routeId).title"),'雨夜的新来信');
   assert.deepEqual(await js("story(routeId).published.tracks"),recordings);
   await click('[data-nav=shelf]');await click('.cover[data-id="'+bookId+'"]');await exists('[name=play-chapter]');
-  assert.equal(await js('now.text'),'小狐狸收到了信。');await js('seek(1)');
-  await click('[aria-controls=pick-play-chapter-options]');await click('#pick-play-chapter-options [data-value="'+recordings[1]+'"]');
-  assert.equal(await js('now.text'),'小兔轻轻敲门。');await js('seek(2)');
-  await click('[aria-controls=pick-play-chapter-options]');await click('#pick-play-chapter-options [data-value="'+recordings[0]+'"]');
+  assert.equal(await js('now.text'),'小狐狸收到了信。');await js('pausePlayback();seek(1)');
+  const chapterButton='[aria-controls=pick-play-chapter-options]';
+  const playerLayout=()=>js(`[scrollY,document.documentElement.scrollHeight,...['.sound-track','.transport','.transcript'].map(s=>document.querySelector(s).getBoundingClientRect().top)]`);
+  for(const mobile of [false,true]){
+    await send('Emulation.setDeviceMetricsOverride',{width:mobile?390:1100,height:mobile?440:820,deviceScaleFactor:1,mobile});
+    await send('Emulation.setTouchEmulationEnabled',{enabled:mobile});
+    await until(()=>js("!document.querySelector('#notice').textContent"),'clear chapter selector');
+    await js(`document.querySelector('${chapterButton}').scrollIntoView({block:'${mobile?'end':'center'}'})`);
+    const before=await playerLayout();
+    await pressAt(chapterButton,mobile);
+    assert.deepEqual(await playerLayout(),before);
+    const menu=await js("document.querySelector('#pick-play-chapter-options').getBoundingClientRect().toJSON()");
+    const anchor=await js("document.querySelector('.radio-face .picker').getBoundingClientRect().toJSON()");
+    assert.ok(mobile?menu.bottom<=anchor.top&&menu.top>=0:menu.top>=anchor.bottom&&menu.bottom<=820);
+    await pressAt('#pick-play-chapter-options [data-value="'+recordings[mobile?0:1]+'"]',mobile);
+    await until(()=>js(`now.recording===${JSON.stringify(recordings[mobile?0:1])}`),'selected chapter loaded');
+    if(!mobile){assert.equal(await js('now.text'),'小兔轻轻敲门。');await js('pausePlayback();seek(2)');}
+  }
+  await send('Emulation.setTouchEmulationEnabled',{enabled:false});
+  await send('Emulation.clearDeviceMetricsOverride');
   assert.equal(await js('Math.floor(position())'),1);
   await click('[data-nav=family]');await click('[data-act=member]');
   await fill('#dialog [name=name]','新听众');await click('#dialog-actions [type=submit]');
@@ -449,10 +545,24 @@ try {
   assert.match(await js("document.querySelector('#mini .mini-clock').textContent"),/\d+:\d{2} \/ \d+:\d{2}/);
   if(process.env.STORY_DESIGN_SHOTS)await until(()=>js("!document.querySelector('#notice').textContent"),'cleared notification');
   await captureDesign('mini');
+  const miniRect=()=>js("document.querySelector('#mini').getBoundingClientRect().toJSON()");
+  const beforeDrag=await miniRect();
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',x:beforeDrag.x+24,y:beforeDrag.y+18});
+  await send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,x:beforeDrag.x+24,y:beforeDrag.y+18});
+  await send('Input.dispatchMouseEvent',{type:'mouseMoved',buttons:1,x:38,y:54});
+  await send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x:38,y:54});
+  const moved=await miniRect();
+  assert.ok(Math.abs(moved.x-14)<2 && Math.abs(moved.y-36)<2 && await js("page==='shelf'"),JSON.stringify({beforeDrag,moved,state:await js("[page,miniPosition]")}));
   await send('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:false});
-  assert.ok(await js("(()=>{const r=document.querySelector('#mini').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()"));
+  await send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:38,y:54}]});
+  await send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:374,y:811}]});
+  await send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  const mobile=await miniRect();
+  assert.ok(mobile.top>500&&mobile.right<=375&&mobile.bottom<=812);
   await captureDesign('mini-mobile');
-  await click('#mini [data-act=reopen]');await exists('#play-button[data-playing=false]');
+  await pressAt('#mini [data-act=reopen]',true);await exists('#play-button[data-playing=false]');
+  await send('Emulation.setTouchEmulationEnabled',{enabled:false});
   assert.equal(await js("document.querySelector('#mini').hidden"),true);
   assert.ok(await js("document.documentElement.scrollWidth<=innerWidth"));
   await captureDesign('player-mobile');
@@ -485,7 +595,7 @@ try {
   await send('Page.navigate',{url:site+'#edit/private'});await exists('.welcome');assert.equal(await js("!!document.querySelector('#edit-form')"),false);
   await click('#sign-in');await click('#dialog-actions [type=submit]');await exists('.hero-art img');
   assert.deepEqual(errors,[]);
-  console.log('PASS · guest landing/audio, login, five-step onboarding, skip/replay, guest route isolation, playback, parent unlock, custom picker, create/edit/record/publish, members, child access, persistence, mobile layout, all three family quotas');
+  console.log('PASS · guest landing/audio, login, five-step onboarding, skip/replay, guest route isolation, draggable mini-player, version change detection, parent unlock, custom picker, create/edit/record/publish, members, child access, persistence, mobile layout, all three family quotas');
   }
   }
 } finally {

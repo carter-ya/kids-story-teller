@@ -64,7 +64,7 @@ on('remove-member',id=>{
 });
 on('kid-prefs',id=>{
   const p=state.people.find(x=>x.id===id),pref=state.prefs[id]||{};
-  dialog('听故事偏好',((cloud&&cloudAdult!=='owner')?'<p>'+html(p.name)+'</p>':input('name','昵称',p.name,24))+pick('age','年龄段',[['不限','不限'],['3–5 岁','3–5 岁'],['6–8 岁','6–8 岁'],['9 岁以上','9 岁以上']],pref.age)+pick('voice','默认声音',voiceChoices(),pref.voice)+input('avoid','希望避开的内容',pref.avoid||'')+'<label class="row"><input type="checkbox" name="continuous" '+(pref.continuous?'checked':'')+'>播完后继续下一篇</label>',submitBtn('保存偏好'),d=>{
+  dialog('听故事偏好',((cloud&&cloudAdult!=='owner')?'<p>'+html(p.name)+'</p>':input('name','昵称',p.name,24))+pick('age','年龄段',[['不限','不限'],['3–5 岁','3–5 岁'],['6–8 岁','6–8 岁'],['9 岁以上','9 岁以上']],pref.age)+pick('voice','默认声音',voiceChoices(),pref.voice)+input('avoid','希望避开的内容',pref.avoid||'')+'<label class="row"><input type="checkbox" name="continuous" '+(pref.continuous?'checked':'')+'>整本播完后继续下一本</label>',submitBtn('保存偏好'),d=>{
     if(d.has('name')&&(!cloud||cloudAdult==='owner')){const name=d.get('name').trim();if(!name)throw Error('请填写昵称。');p.name=name;}
     state.prefs[id]={age:d.get('age'),voice:d.get('voice'),avoid:d.get('avoid'),continuous:d.has('continuous')};save();accepted();render();
   });

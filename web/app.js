@@ -22,7 +22,7 @@ const sample=id=>SAMPLES.find(s=>s.id===id);
 const bytes=text=>new Blob([text]).size;
 function used(){
   if(cloud)return bytes(JSON.stringify(state))+cloudMedia;
-  return state.stories.reduce((n,s)=>n+bytes(JSON.stringify([s.title,s.idea,s.text,s.versions,s.series,s.recordings.map(r=>[r.title,r.text,r.voice])]))+s.recordings.reduce((a,r)=>a+r.bytes,0),0);
+  return state.stories.reduce((n,s)=>n+bytes(JSON.stringify([s.title,s.idea,s.text,s.versions,s.versionBase,s.series,s.recordings.map(r=>[r.title,r.text,r.voice])]))+s.recordings.reduce((a,r)=>a+r.bytes,0),0);
 }
 const limitBytes=100000000;
 let persistenceFailed=false;
@@ -46,7 +46,52 @@ function save(){
   }catch{notify('保存失败，请先导出当前作品。');}
 }
 function notify(msg){clearTimeout(noticeTimer);$('#notice').textContent=msg;noticeTimer=setTimeout(()=>$('#notice').textContent='',3200);}
+const coverPreview=$('#cover-preview');
+const coverTargets='.editing-desk :is(.book-art,.chapter-thumbnail)';
+let previewTarget=null;
+function hideCoverPreview(){previewTarget=null;coverPreview.hidden=true;coverPreview.removeAttribute('src')}
+function showCoverPreview(target){
+  const image=target.querySelector('img');
+  if(!image||target.closest('[inert]'))return;
+  previewTarget=target;
+  const src=image.currentSrc||image.src;
+  if(coverPreview.src!==src){
+    coverPreview.hidden=true;
+    coverPreview.src=src;
+  }
+  if(coverPreview.complete&&coverPreview.naturalWidth)positionCoverPreview();
+}
+function positionCoverPreview(){
+  if(!previewTarget)return;
+  coverPreview.hidden=false;
+  const box=previewTarget.getBoundingClientRect(),size=coverPreview.getBoundingClientRect(),gap=8;
+  const beside=box.right+gap+size.width<=innerWidth?box.right+gap:box.left-gap-size.width;
+  const left=Math.max(gap,Math.min(beside,innerWidth-size.width-gap));
+  const top=Math.max(gap,Math.min(box.top,innerHeight-size.height-gap));
+  coverPreview.style.left=left+'px';coverPreview.style.top=top+'px';
+}
+coverPreview.addEventListener('load',positionCoverPreview);
+document.addEventListener('pointerover',e=>{
+  const target=e.target.closest(coverTargets);
+  if(target&&e.pointerType!=='touch'&&!target.contains(e.relatedTarget))showCoverPreview(target);
+});
+document.addEventListener('pointerout',e=>{
+  const target=e.target.closest(coverTargets);
+  if(target&&!target.contains(e.relatedTarget))hideCoverPreview();
+});
+document.addEventListener('focusin',e=>{
+  if(e.target.matches(coverTargets)&&e.target.matches(':focus-visible'))showCoverPreview(e.target);
+});
+document.addEventListener('focusout',e=>{if(e.target.matches(coverTargets))hideCoverPreview()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')hideCoverPreview()});
+window.addEventListener('scroll',()=>{
+  if(!previewTarget)return;
+  if(previewTarget.matches(':hover,:focus-visible'))showCoverPreview(previewTarget);
+  else hideCoverPreview();
+},{capture:true,passive:true});
+window.addEventListener('resize',hideCoverPreview);
 function dialog(title,body,buttons,submit,cancel){
+  hideCoverPreview();
   const dlg=$('#dialog');
   if(dlg.open)dlg.close();
   $('#dialog-title').textContent=title;$('#dialog-body').innerHTML=body;
@@ -90,6 +135,7 @@ function navigate(){
   page=name;routeId=id;render();scrollTo(0,0);
 }
 function render(){
+  hideCoverPreview();
   if(cloud){
     const home=signedIn?'shelf':'welcome';
     try{if(localStorage.getItem('last-home')!==home)localStorage.setItem('last-home',home);}catch{}
@@ -114,7 +160,7 @@ function listed(){
   if(!signedIn)return SAMPLES;
   const books=state.stories.filter(s=>s.published?.kids.includes(state.kid)&&!s.archived).map(s=>{
     const tracks=publishedIds(s).map(id=>s.recordings.find(r=>r.id===id)).filter(Boolean).map(r=>({
-      cover:cover(r.cover||s.published.cover),recording:r.id,chapterTitle:r.chapter===undefined?'':r.title,text:r.text,duration:r.duration,
+      cover:cover(r.cover||s.published.cover),recording:r.id,chapterTitle:r.chapter===undefined?'':r.title,text:r.text,duration:r.duration,timing:r.timing,
       audio:r.cloud?'/api/audio/'+encodeURIComponent(r.id):undefined,voice:r.voice
     }));
     if(!tracks.length)return null;
