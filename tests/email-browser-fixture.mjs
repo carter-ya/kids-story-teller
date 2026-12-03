@@ -6,6 +6,7 @@ import {Miniflare,Response as FixtureResponse,WebSocketPair,convertV4MiniflareOp
 
 export async function emailBrowserFixture(){
   const inbox=new Map(),narrated=[],voices=[],images=[],briefInputs=[];
+  let selectedWriterCalls=0;
   let failOnce,coverReady,finishCover=()=>{};
   let growDraft,advanceDraft,finishDraft,finishRevision,finishNarration;
   let voiceReady=new Promise(resolve=>{finishNarration=resolve;});
@@ -64,6 +65,12 @@ export async function emailBrowserFixture(){
           }
         });
         return new FixtureResponse(null,{status:101,webSocket:client});
+      }
+      if(request.url==='https://api.deepseek.com/v1/chat/completions'){
+        const {model}=await request.json();
+        if(model!=='deepseek-flash')return new Response(null,{status:404});
+        if(++selectedWriterCalls===1)return new Response('data: [', {headers:{'Content-Type':'text/event-stream'}});
+        return Response.json({choices:[{finish_reason:'stop',message:{content:'{"title":"森林来信","text":"小兔拆开了信。"}'}}]});
       }
       if(request.url==='https://api.openai.com/v1/chat/completions'){
         const {messages,stream}=await request.json();

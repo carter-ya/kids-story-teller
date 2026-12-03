@@ -328,7 +328,7 @@ function cloudPoll(key,collectFinished=false){
       if(job.batch){
         if(result.status==='done'&&!foreignBatch)batchNext(s,job.batch);
         else{
-          s.batchNotice=result.status==='done'?'已保存原家长提交的录音。可重新选择「一键全部配音」检查剩余章节。':'批量配音在「'+job.title+'」暂停：'+(result.error||'生成失败');
+          s.batchNotice=result.status==='done'?'已保存原家长提交的录音。可重新选择「一键全部配音」检查剩余章节。':batchFailure(job.title,result.error||'生成失败');
           save();
         }
       }
@@ -352,7 +352,7 @@ function cloudPoll(key,collectFinished=false){
           const failed={...job,batch:undefined,retryable:false,error:e.message};
           if(job.chapter===undefined)story(id).failedVoice=failed;else (story(id).failedChapters??={})[job.chapter]=failed;
         }
-        if(job.batch)story(id).batchNotice='批量配音在「'+job.title+'」暂停：'+e.message;
+        if(job.batch)story(id).batchNotice=batchFailure(job.title,e.message);
         delete state.jobs[key];save();if(page==='edit'&&routeId===id&&job.type!=='write')refreshMedia(story(id));else if(page==='edit'||page==='create')render();
         if([403,409,422].includes(e.status))await refreshServices().catch(()=>{});
       }
