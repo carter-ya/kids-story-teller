@@ -86,7 +86,7 @@ test('writing rejects incomplete answers and preserves the supplied model',async
     assert.equal(JSON.parse(req.body).model,job.model);
     return Response.json({choices:[{finish_reason:'length',message:{content:'一半'}}]});
   };
-  await assert.rejects(writeStory(job,'fictional',mock));
+  await assert.rejects(writeStory(job,'fictional',mock),/输出长度上限/);
 });
 
 test('timed short drafts retry an undersized body and keep the model title separate',async()=>{
@@ -139,7 +139,10 @@ test('streamed short drafts decode JSON escapes and reject a truncated final ans
     if(offset<raw.length)c.enqueue(raw.slice(offset,++offset));else c.close();
   }}));
   assert.equal(await readCompletionStream(response,async()=>{}),'月亮');
+  assert.equal(await readCompletionStream(new Response('data: '+event+'\n\ndata: [DONE]'),async()=>{}),'月亮');
   await assert.rejects(readCompletionStream(new Response('data: '+event+'\n\n'),async()=>{}),/未返回完整故事/);
+  const aborted=event.replace('"stop"','"insufficient_system_resource"');
+  await assert.rejects(readCompletionStream(new Response('data: '+aborted+'\n\ndata: [DONE]\n\n'),async()=>{}),/计算资源不足/);
 });
 
 test('an explicitly unsupported streaming option falls back to a normal short story',async()=>{
@@ -172,4 +175,59 @@ test('slow streamed drafting and revision leave a bounded number of preview writ
   assert.equal(result.text,'小兔慢慢走回家了'.repeat(115));
   assert.ok(counts.drafting>=3&&counts.drafting<=15);
   assert.equal(counts.revising,1);
+});
+
+test('DeepSeek waits for active audio past the handshake and synthesis deadlines',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const socket=new EventTarget();
+  const frame=data=>socket.dispatchEvent(new MessageEvent('message',{data}));
+  let signal;
+  socket.close=()=>{};
+  socket.accept=()=>{};
+  socket.send=data=>{
+    if(JSON.parse(data).event!=='finish_text')return;
+    for(let i=0;i<3;i++){
+      t.mock.timers.tick(80000);
+      frame(new Uint8Array(4).buffer);
+    }
+    frame(JSON.stringify({event:'finish',code:'success'}));
+  };
+  const job={provider:'deepseek',style:'温柔晚安',input:'晚安。',reserve:10000};
+  const result=await narrate(job,'sample-value',async(_url,opts)=>{
+    signal=opts.signal;return {webSocket:socket};
+  });
+  assert.equal(signal.aborted,false);
+  assert.equal(result.size,56);
+});
+
+test('DeepSeek only retries an explicitly refused connection before submitting text',async()=>{
+  const job={provider:'deepseek',style:'温柔晚安',input:'小兔。',reserve:10000};
+  const events=[];let attempts=0;
+  const blob=await narrate(job,'sample-value',async(url,options)=>{
+    if(!attempts++)return new Response(null,{status:503,headers:{'Retry-After':'0'}});
+    return connection(job.provider,events,false)(url,options);
+  });
+  assert.equal(attempts,2);assert.equal(blob.size,48);
+  assert.equal(events.filter(e=>e.event==='text').length,1);
+  const saved=[];
+  await assert.rejects(narrate(job,'sample-value',connection(job.provider,[],true),{
+    save:(...part)=>saved.push(part)
+  }),/DeepSeek 合成当前片段失败/);
+  assert.deepEqual(saved,[]);
+});
+
+test('DeepSeek retries a busy writer once with the same model and respects longer cooldowns',async()=>{
+  const job={kind:'write',provider:'deepseek',input:'小兔。',model:'chosen'};
+  const models=[];let charges=0;
+  const result=await writeStory(job,'fixture',async(_url,opts)=>{
+    models.push(JSON.parse(opts.body).model);
+    if(models.length===1)return new Response(null,{status:429,headers:{'Retry-After':'0'}});
+    return Response.json({choices:[{finish_reason:'stop',message:{content:'{"title":"雨天","text":"小兔回家。"}'}}]});
+  },()=>charges++);
+  assert.deepEqual(models,['chosen','chosen']);assert.equal(charges,2);assert.equal(result.title,'雨天');
+  let attempts=0;
+  await assert.rejects(writeStory(job,'fixture',async()=>{
+    attempts++;return new Response(null,{status:429,headers:{'Retry-After':'60'}});
+  }),/并发限制/);
+  assert.equal(attempts,1);
 });

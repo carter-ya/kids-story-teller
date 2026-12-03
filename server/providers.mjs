@@ -1,4 +1,4 @@
-import {readCompletionStream,storyPreview} from './writing-stream.mjs';
+import {checkCompletionReason,readCompletionStream,storyPreview} from './writing-stream.mjs';
 import {writeStep} from './story-writing.mjs';
 import {ApiError,readJson,requireValue} from './common.mjs';
 
@@ -48,27 +48,62 @@ export function wavHeader(bytes){
   v.setUint16(34,16,true);tag(36,'data');v.setUint32(40,bytes,true);
   return new Uint8Array(b);
 }
-const voiceFailure=()=>new ApiError(502,'配音未完整返回，请检查服务商权限和用量。');
+const voiceFailure=(message='配音服务未返回完整录音，请重试当前片段。')=>new ApiError(502,message);
+
+// A refused request has no audio or manuscript to recover. Retry once only
+// when the provider can accept another request within this queue invocation.
+async function requestDeepSeek(request){
+  const response=await request();
+  if(![429,503].includes(response.status))return response;
+  const header=response.headers.get('Retry-After');
+  const delay=header===null?1000:/^\d+$/.test(header)?Number(header)*1000:Date.parse(header)-Date.now();
+  if(!Number.isFinite(delay)||delay>5000)return response;
+  await response.body?.cancel();
+  await new Promise(resolve=>setTimeout(resolve,Math.max(0,delay)));
+  return request();
+}
+function deepSeekVoiceError(code){
+  const messages={
+    content_filter:'DeepSeek 未通过这段文字的内容审核，请调整后重新配音。',
+    invalid_input:'DeepSeek 无法朗读这段文字，请检查正文。',
+    input_timeout:'DeepSeek 等待朗读文本超时，请重试当前片段。',
+    service_error:'DeepSeek 合成当前片段失败，请稍后重试。'
+  };
+  return voiceFailure(Object.hasOwn(messages,code)?messages[code]:undefined);
+}
 function checkProviderStatus(status){
-  const message={401:'服务商未接受此密钥，请检查或更换。',403:'此密钥没有调用所选模型的权限。',402:'服务商账户余额不足。',404:'服务地址或模型不存在。',429:'服务商账户已达到用量或并发限制。'}[status];
+  const message={401:'服务商未接受此密钥，请检查或更换。',403:'此密钥没有调用所选模型的权限。',402:'服务商账户余额不足。',404:'服务地址或模型不存在。',429:'服务商账户已达到用量或并发限制。',503:'服务商暂时繁忙，请稍后重试。',504:'服务商响应超时，请稍后重试。'}[status];
   if(message)throw new ApiError(502,message);
 }
 async function synthesize(provider,key,style,text,append,connect,base){
   requireValue(hasStyle(style,provider),400,'所选服务不支持这个声音。');
   const preset=voiceStyles[style]||childRoles[style]||{openai:style,direction:openaiDirections[style]},isOpenAI=provider==='openai';
   const url=(base||'https://api.'+provider+'.com/v1')+(isOpenAI?'/realtime?model='+realtime:'/tools/tts?format=pcm&voice_id='+preset.deepseek);
-  const res=await connect(url,{headers:{Upgrade:'websocket',Authorization:'Bearer '+key},redirect:'manual',signal:AbortSignal.timeout(20000)});
-  checkProviderStatus(res.status);const ws=res.webSocket;if(!ws)throw voiceFailure();
+  async function handshake(){
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+    try{return await connect(url,{headers:{Upgrade:'websocket',Authorization:'Bearer '+key},redirect:'manual',signal:controller.signal});}
+    catch{throw voiceFailure('未能连接到配音服务，请稍后重试。');}
+    finally{clearTimeout(timer);}
+  }
+  const res=isOpenAI?await handshake():await requestDeepSeek(handshake);
+  checkProviderStatus(res.status);
+  const ws=res.webSocket;
+  if(!ws)throw voiceFailure('配音连接未能升级为 WebSocket（HTTP '+res.status+'），请检查服务地址。');
   await new Promise((resolve,reject)=>{
-    let finished=false,submitted=false,received=0;
+    let finished=false,submitted=false,received=0,timer;
     const finish=error=>{
-      if(finished)return;finished=true;clearTimeout(timer);
+      if(finished)return;finished=true;clearTimeout(timer);clearTimeout(deadline);
       try{ws.close(1000,'done');}catch{}
       if(error)reject(error);else resolve();
     };
-    const timer=setTimeout(()=>finish(voiceFailure()),150000);
+    const deadline=setTimeout(()=>finish(voiceFailure('当前配音片段合成超过 6 分钟，请稍后重试。')),360000);
+    const waitForAudio=()=>{
+      clearTimeout(timer);
+      timer=setTimeout(()=>finish(voiceFailure('配音服务长时间没有返回音频，请重试当前片段。')),150000);
+    };
+    waitForAudio();
     const send=value=>ws.send(JSON.stringify(value));
-    const chunk=data=>{received+=data.byteLength;append(data);};
+    const chunk=data=>{if(data.byteLength){received+=data.byteLength;append(data);waitForAudio();}};
     ws.addEventListener('message',({data})=>{
       if(finished)return;
       try{
@@ -80,10 +115,11 @@ async function synthesize(provider,key,style,text,append,connect,base){
           }else if(e.type==='response.output_audio.delta')chunk(Uint8Array.from(atob(e.delta),c=>c.charCodeAt(0)));
           else if(e.type==='response.done')finish(e.response?.status==='completed'&&received?null:voiceFailure());
           else if(e.type==='error')finish(voiceFailure());
-        }else if(e.event==='finish')finish(e.code==='success'&&received?null:voiceFailure());
+        }else if(e.event==='finish')finish(e.code==='success'&&received?null:deepSeekVoiceError(e.code));
       }catch(error){finish(error);}
     });
-    ws.addEventListener('error',()=>finish(voiceFailure()));ws.addEventListener('close',()=>finish(voiceFailure()));
+    const disconnected=()=>finish(voiceFailure('配音连接中断，当前片段未完整返回。'));
+    ws.addEventListener('error',disconnected);ws.addEventListener('close',disconnected);
     try{
       ws.binaryType='arraybuffer';ws.accept();
       if(isOpenAI)send({type:'session.update',session:{type:'realtime',output_modalities:['audio'],audio:{output:{voice:preset.openai,format:{type:'audio/pcm',rate:24000}}}}});
@@ -109,7 +145,7 @@ export async function narrate(job,key,connect=fetch,checkpoint=null){
       },connect,job.endpoint);
       requireValue(count>0&&count%2===0,502,'片段音频不完整。');
       blob=new Blob(frames);
-      if(checkpoint)await checkpoint.save(index,blob,remaining);
+      if(checkpoint&&await checkpoint.save(index,blob,remaining)==='queued')return null;
     }
     if(index)checkpoint?.onPart?.(offset,(size-44)/48000);
     offset+=part.length;size+=blob.size;audio.push(blob);
@@ -140,11 +176,17 @@ export async function writeStory(job,key,connect=fetch,beforeCall=null,onPreview
     messages.push({role:'user',content:job.input});
     if(context) messages.push({role:'user',content:context});
     const budget = job.provider==='openai' ? {max_completion_tokens:4000} : {max_tokens:4000,thinking:{type:'disabled'}};
-    if(beforeCall)await beforeCall();
-    const request=useStream=>connect(url,{method:'POST',redirect:'manual',signal:AbortSignal.timeout(120000),
-      headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-      body:JSON.stringify({model:job.model,...budget,messages,...(useStream?{stream:true}:{})})});
-    let r=await request(stream);
+    // Keep all retries of a DeepSeek phase below the worker's five-minute stale-job threshold.
+    const deepSeekDeadline=job.provider==='deepseek'?AbortSignal.timeout(240000):null;
+    const request=async useStream=>{
+      if(beforeCall)await beforeCall();
+      const signal=deepSeekDeadline||AbortSignal.timeout(120000);
+      try{return await connect(url,{method:'POST',redirect:'manual',signal,
+        headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+        body:JSON.stringify({model:job.model,...budget,messages,...(useStream?{stream:true}:{})})});
+      }catch{throw new ApiError(502,signal.aborted?'等待写作服务响应超时，请重试。':'写作服务连接中断，请重试。');}
+    };
+    let r=job.provider==='deepseek'?await requestDeepSeek(()=>request(stream)):await request(stream);
     // Some compatible gateways explicitly reject the streaming parameter.
     if(stream && [400,422].includes(r.status)){
       const error=(await r.json().catch(()=>null))?.error;
@@ -159,7 +201,7 @@ export async function writeStory(job,key,connect=fetch,beforeCall=null,onPreview
       let lastWrite=-Infinity,writes=0,previous='';
       return readCompletionStream(r,async raw=>{
         // Drafting and revising share a queue invocation. Budget D1 writes
-        // across both 120 s requests, leaving room to commit the chapter.
+        // across both requests, leaving room to commit the chapter.
         if(Date.now()-lastWrite<(writes<3?600:10000))return;
         const text=job.outline?raw:storyPreview(raw);
         if(text && text!==previous){
@@ -167,8 +209,11 @@ export async function writeStory(job,key,connect=fetch,beforeCall=null,onPreview
         }
       });
     }
-    const answer=(await r.json()).choices?.[0];
-    requireValue(answer?.finish_reason==='stop'&&typeof answer.message?.content==='string'&&answer.message.content.trim()&&answer.message.content.length<=16000,502,'写作服务未返回完整故事。');
+    let data;
+    try{data=await r.json();}catch{throw new ApiError(502,'写作响应中断或格式不完整，请重试。');}
+    const answer=data?.choices?.[0];
+    checkCompletionReason(answer?.finish_reason);
+    requireValue(typeof answer.message?.content==='string'&&answer.message.content.trim()&&answer.message.content.length<=16000,502,'写作服务未返回完整故事。');
     return answer.message.content.trim();
   });
 }

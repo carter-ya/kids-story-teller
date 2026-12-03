@@ -558,3 +558,40 @@ test('plaza editions expose published tracks across families only to selected li
   assert.equal((await call('library','PUT',{revision:1,state}))[0],200);
   assert.deepEqual((await call('plaza'))[1].stories,[]);
 });
+
+test('a slow chapter continues on the queue without buying saved audio again',async t=>{
+  const {call,env,db,login}=setup(),{family}=(await login())[1];
+  const id='slow-chapter-recording',task={family,id},parts=['甲','乙','丙'].map(c=>c.repeat(630)+'。');
+  assert.equal((await call('configs/slow-voice','PUT',{type:'voice',provider:'deepseek',model:'',key:'fixture-value',perDay:1}))[0],200);
+  const queued=[],spoken=[],objects=new Map();
+  env.JOBS.send=async message=>queued.push(message);
+  env.FILES={
+    put:(k,blob)=>objects.set(k,blob),get:k=>objects.get(k),
+    list:({prefix})=>({objects:[...objects.keys()].filter(k=>k.startsWith(prefix)).map(key=>({key}))}),
+    delete:keys=>keys.forEach(k=>objects.delete(k))
+  };
+  let clock=Date.now();
+  t.mock.method(Date,'now',()=>clock);
+  t.mock.method(globalThis,'fetch',async()=>{
+    const socket=new EventTarget();socket.accept=()=>{};socket.close=()=>{};
+    socket.send=raw=>{
+      const event=JSON.parse(raw);
+      if(event.event==='text'){spoken.push(event.text);return;}
+      clock+=220000;
+      socket.dispatchEvent(new MessageEvent('message',{data:new Uint8Array(4).buffer}));
+      socket.dispatchEvent(new MessageEvent('message',{data:'{"event":"finish","code":"success"}'}));
+    };
+    return {webSocket:socket};
+  });
+  assert.equal((await call('generation','POST',{id,kind:'voice',provider:'deepseek',style:'温柔晚安',input:parts.join(''),config:'slow-voice'}))[0],202);
+  await runJob(env,queued.shift());
+  assert.deepEqual(queued,[task]);
+  const next=(await call('generation/'+id))[1];
+  assert.equal(next.status,'queued');assert.equal(next.completed,2);
+  await Promise.all([runJob(env,queued.shift()),runJob(env,task)]);
+  const done=(await call('generation/'+id))[1];
+  assert.equal(done.status,'done',done.error);assert.equal(done.bytes,56);
+  assert.deepEqual(spoken,parts);assert.equal(queued.length,0);
+  assert.equal(db.prepare('SELECT count(*) AS calls FROM service_usage').get().calls,1);
+  assert.deepEqual(done.timing,[[631,4/48000],[1262,8/48000]]);
+});

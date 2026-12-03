@@ -8,8 +8,7 @@ import {generateCover,hasStyle,narrate,writeStory} from './providers.mjs';
 const objectKey=(family,id)=>family+'/audio/'+id+'.wav';
 const select=(env,family,id)=>env.DB.prepare('SELECT g.*, f.media_bytes AS family_media FROM generation g JOIN families f ON f.id=g.family WHERE g.family=? AND g.id=?').bind(family,id).first();
 const textBytes = text => new TextEncoder().encode(text).length;
-// A completion request times out after 120 s. A gateway can reject streaming
-// and use a second request in the same phase. Leave room for both to finish.
+// Leave room for a four-minute DeepSeek phase or two 120 s gateway requests.
 const writingIdleSeconds=300;
 const expireWritingSQL=`UPDATE generation SET status='failed',reserve=0,
   write_error='写作超过 5 分钟没有更新。已保存的章节会保留，请确认后重试。',touched=unixepoch()
@@ -19,7 +18,7 @@ function publicJob(j) {
   const writing=j.kind==='write';
   const outline=writing && j.outline ? JSON.parse(j.outline) : null;
   return {id:j.id,status:j.status,completed:j.completed||0,chapters:j.chapter_count||0,
-    retryable:!!j.input && (j.kind==='voice' || !!j.outline),kind:j.kind,bytes:j.bytes,mediaBytes:j.family_media,
+    retryable:!!j.input && (j.kind==='voice' || writing),kind:j.kind,bytes:j.bytes,mediaBytes:j.family_media,
     duration:j.kind==='voice'?Math.max(0,(j.bytes-44)/48000):0,
     timing:j.kind==='voice'&&done&&j.result?.startsWith('[')?JSON.parse(j.result):undefined,
     phase:writing && !done ? j.writing_phase : undefined,
@@ -78,7 +77,7 @@ export async function retryGeneration(req,env,session,id){
   const {attempt}=await readJson(req);
   requireValue(typeof attempt==='string'&&/^[a-zA-Z0-9-]{12,64}$/.test(attempt),400,'无效的重试编号。');
   let job=await select(env,session.family,id);
-  requireValue(job?.actor===session.adult&&(job.kind==='voice'||job.chapter_count>0),403,'不能重试这个任务。');
+  requireValue(job?.actor===session.adult&&['voice','write'].includes(job.kind),403,'不能重试这个任务。');
   if(job.retry_token!==attempt){
     requireValue(job.status==='failed'&&job.input,409,'此任务暂不可重试。');
     if(job.config){
@@ -97,6 +96,7 @@ export async function retryGeneration(req,env,session,id){
   return json(publicJob(job));
 }
 export async function runJob(env,{family,id}){
+  const started=Date.now();
   const claimed=await env.DB.prepare("UPDATE generation SET status='running',touched=unixepoch() WHERE family=? AND id=? AND status='queued'").bind(family,id).run();
   if(!claimed.meta.changes)return;
   const job=await select(env,family,id);
@@ -131,11 +131,19 @@ export async function runJob(env,{family,id}){
         },
         async save(i,chunk,remaining){
           await env.FILES.put(partKey(family,id,i),chunk);
-          const r=await env.DB.prepare("UPDATE generation SET completed=?,remaining_chars=?,bytes=bytes+?,reserve=reserve-?,touched=unixepoch() WHERE family=? AND id=? AND status='running' AND completed=?").bind(i+1,remaining,chunk.size,chunk.size,family,id,i).run();
+          // Leave space in the 15-minute queue invocation for a full next segment.
+          const status=remaining && Date.now()-started>=420000?'queued':'running';
+          const r=await env.DB.prepare("UPDATE generation SET status=?,completed=?,remaining_chars=?,bytes=bytes+?,reserve=reserve-?,touched=unixepoch() WHERE family=? AND id=? AND status='running' AND completed=? AND retry_token=?").bind(status,i+1,remaining,chunk.size,chunk.size,family,id,i,job.retry_token).run();
           requireValue(r.meta.changes,409,'任务已结束。');
+          return status;
         }
       };
-      const blob=await narrate(job,key,fetch,checkpoints);bytes=blob.size;
+      const blob=await narrate(job,key,fetch,checkpoints);
+      if(!blob){
+        await env.JOBS.send({family,id}).catch(()=>{});
+        return;
+      }
+      bytes=blob.size;
       if(timing.length)result=JSON.stringify(timing);
       await env.FILES.put(objectKey(family,id),blob,{httpMetadata:{contentType:'audio/wav'}});
     }else{
